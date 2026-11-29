@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local development (never commit .dev.vars).
+DEV_ALLOW_UNAUTH=true
+# Optional, to test notifications locally: output of `npm run vapid`
+# VAPID_PRIVATE_JWK={"kty":"EC","crv":"P-256","d":"...","x":"...","y":"..."}

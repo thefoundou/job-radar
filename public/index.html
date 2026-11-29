@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Job Radar</title>
+  <meta name="theme-color" content="#f3f6f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f151b" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Job Radar">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="7" fill="none" stroke="currentColor" stroke-width="2" opacity=".55"/><path d="M16 16 L26 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle class="blip" cx="22" cy="20" r="2.4"/></svg>
+      <span>Job Radar</span>
+    </div>
+    <span class="day" id="day"></span>
+  </header>
+
+  <main id="main">
+    <section id="view-today" class="view" aria-labelledby="h-today">
+      <h1 id="h-today" class="sr-only">Today</h1>
+      <p class="lede" id="lede">Loading…</p>
+      <div class="stats" id="stats"></div>
+      <h2>Best new matches today</h2>
+      <div class="list" id="today-list"></div>
+      <h2>Flagged for Claude to prepare</h2>
+      <div class="list" id="flagged-list"></div>
+    </section>
+
+    <section id="view-found" class="view" hidden aria-labelledby="h-found">
+      <h1 id="h-found" class="sr-only">Found</h1>
+      <div class="filters">
+        <div class="seg" role="radiogroup" aria-label="Show">
+          <button type="button" data-status="new" aria-pressed="true">To review</button>
+          <button type="button" data-status="flagged" aria-pressed="false">Flagged</button>
+          <button type="button" data-status="skipped" aria-pressed="false">Skipped</button>
+          <button type="button" data-status="" aria-pressed="false">All</button>
+        </div>
+        <div class="row">
+          <input id="q" type="search" placeholder="Company, title or city" aria-label="Search">
+          <select id="min-score" aria-label="Minimum score">
+            <option value="">Any score</option>
+            <option value="60">60+</option>
+            <option value="70" selected>70+</option>
+            <option value="80">80+</option>
+          </select>
+          <select id="sort" aria-label="Sort">
+            <option value="score">Best fit</option>
+            <option value="recent">Newest</option>
+          </select>
+        </div>
+      </div>
+      <p class="count" id="found-count"></p>
+      <div class="list" id="found-list"></div>
+      <button type="button" class="more" id="found-more" hidden>Show more</button>
+    </section>
+
+    <section id="view-pipeline" class="view" hidden aria-labelledby="h-pipe">
+      <h1 id="h-pipe" class="sr-only">Pipeline</h1>
+      <h2>Ready to submit</h2>
+      <div class="list" id="ready-list"></div>
+      <h2>Applied and in progress</h2>
+      <div class="list" id="active-list"></div>
+      <h2>Closed out</h2>
+      <div class="list" id="closed-list"></div>
+    </section>
+
+    <section id="view-settings" class="view" hidden aria-labelledby="h-set">
+      <h1 id="h-set" class="sr-only">Settings</h1>
+      <div class="card">
+        <h2>Notifications</h2>
+        <p class="muted" id="push-status">Checking…</p>
+        <div class="actions">
+          <button type="button" class="btn primary" id="push-on">Turn on</button>
+          <button type="button" class="btn" id="push-off" hidden>Turn off</button>
+          <button type="button" class="btn" id="push-test" hidden>Send a test</button>
+        </div>
+        <p class="muted small" id="install-hint" hidden>On iPhone, notifications work once Job Radar is on your Home Screen: in Safari tap Share, then Add to Home Screen, and open it from there.</p>
+      </div>
+      <div class="card">
+        <h2>Scanning</h2>
+        <p class="muted" id="scan-status"></p>
+        <div class="actions"><button type="button" class="btn" id="scan-now">Scan the next board now</button></div>
+        <p class="muted small" id="scan-result" role="status"></p>
+      </div>
+      <div class="card">
+        <h2>Job boards</h2>
+        <div id="boards" class="boards"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" aria-label="Views">
+    <a href="#today" data-view="today">Today</a>
+    <a href="#found" data-view="found">Found</a>
+    <a href="#pipeline" data-view="pipeline">Pipeline</a>
+    <a href="#settings" data-view="settings">Settings</a>
+  </nav>
+
+  <dialog id="detail" aria-labelledby="d-title">
+    <form method="dialog" class="sheet">
+      <div class="sheet-head">
+        <div>
+          <p class="eyebrow" id="d-company"></p>
+          <h2 id="d-title"></h2>
+        </div>
+        <button class="close" value="close" aria-label="Close">✕</button>
+      </div>
+      <div class="d-meta" id="d-meta"></div>
+      <div class="chips" id="d-reasons"></div>
+      <a class="btn" id="d-link" target="_blank" rel="noopener noreferrer">Open posting</a>
+      <div class="actions" id="d-actions">
+        <button type="button" class="btn primary" data-set="flagged">Prepare this</button>
+        <button type="button" class="btn" data-set="skipped">Skip</button>
+        <button type="button" class="btn" data-set="applied">Mark applied</button>
+      </div>
+      <label class="field">Status
+        <select id="d-status"></select>
+      </label>
+      <label class="field">Interview (date and time)
+        <input id="d-interview" type="datetime-local">
+      </label>
+      <label class="field">Next step
+        <input id="d-next" type="text" maxlength="500">
+      </label>
+      <label class="field">Notes
+        <textarea id="d-notes" rows="3" maxlength="5000"></textarea>
+      </label>
+      <div class="actions"><button type="button" class="btn primary" id="d-save">Save</button><span class="muted small" id="d-saved" role="status"></span></div>
+      <details class="desc">
+        <summary>Job description</summary>
+        <div id="d-desc" class="desc-text"></div>
+      </details>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>
