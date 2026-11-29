@@ -49,7 +49,8 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     const boards = await env.DB.prepare(
       `SELECT COUNT(*) AS total, SUM(last_error IS NOT NULL) AS failing FROM boards WHERE enabled = 1`,
     ).first();
-    return json({ day, counts, scans: scans.results, boards, prep: await prepStatus(env), mail: await mailStatus(env) });
+    return json({ day, counts, scans: scans.results, boards, prep: await prepStatus(env), mail: await mailStatus(env),
+      study_trigger: env.STUDY_TRIGGER === 'interview' ? 'interview' : 'applied' });
   }
 
   if (path === '/api/digest' && m === 'GET') return json(await digest(env));

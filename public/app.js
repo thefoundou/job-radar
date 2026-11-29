@@ -198,7 +198,7 @@ async function loadPipeline() {
 
 // ---------- Study ----------
 const Q_LABEL = { coding: 'Coding and practical', design: 'System design', product: 'Product', behavioral: 'Behavioral', domain: 'Domain and stack', other: 'Other' };
-const PREP_LABEL = { ready: 'Plan ready', queued: 'Researching', waiting: 'Research queued', not_started: 'Not started' };
+const PREP_LABEL = { ready: 'Plan ready', queued: 'Researching', waiting: 'Research queued', not_started: 'Waiting for a reply' };
 const hrs = (min) => (min >= 60 ? `${Math.round(min / 6) / 10} h` : `${min} min`);
 function untilText(iso) {
   const d = new Date(iso); const days = Math.ceil((d - Date.now()) / 86_400_000);
@@ -212,13 +212,16 @@ async function loadStudy(arg) {
   $('#study-list-box').hidden = !!company;
   $('#study-detail').hidden = !company;
   if (company) return loadStudyDetail(company);
-  const list = await api('/api/study');
+  const [list, summary] = await Promise.all([api('/api/study'), api('/api/summary')]);
+  const onInterview = summary.study_trigger === 'interview';
   const ready = list.filter((c) => c.prep === 'ready').length;
   const soon = list.find((c) => c.next_interview);
   $('#study-lede').replaceChildren(
     el('b', { text: String(ready) }), ` study plan${ready === 1 ? '' : 's'} ready`,
     soon ? `. Next interview: ${soon.company}.` : '.');
-  $('#study-how').textContent = 'When you apply, Claude looks up interview questions people have reported for that company (Glassdoor, LeetCode Discuss, Reddit, Blind, prep sites) and builds a plan for your hours. One plan covers every role at a company.';
+  $('#study-how').textContent = `${onInterview
+    ? 'When a company moves you forward (an interview or assessment email, or you set the job to Recruiter screen or later), '
+    : 'When you apply, '}Claude looks up interview questions people have reported for that company (Glassdoor, LeetCode Discuss, Reddit, Blind, prep sites) and builds a plan for your hours. One plan covers every role at a company.${onInterview ? ' Tap a company and Research now to start one early.' : ''}`;
   $('#study-list').replaceChildren(...(list.length ? list.map(studyCard)
     : [el('p', { class: 'empty', text: 'No applications in progress yet. Plans appear here once you apply.' })]));
 }
@@ -263,7 +266,7 @@ async function loadStudyDetail(company) {
     el('p', { class: 'muted small', text: d.researched_at
       ? `Researched ${new Date(d.researched_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}${d.glassdoor ? ' · includes Glassdoor' : ' · Glassdoor not read yet'}${d.prep === 'queued' ? ' · refresh in progress' : ''}`
       : d.prep === 'queued' ? 'Claude is researching this company. The plan usually lands within 20 minutes of a run starting.'
-      : 'Not researched yet. It runs automatically after you apply, or tap Research now.' }),
+      : 'Not researched yet. It starts when this company moves you forward, or tap Research now.' }),
     items.length ? el('span', { class: 'bar' }, bar) : null, progress,
     el('div', { class: 'actions' }, researchBtn));
 
