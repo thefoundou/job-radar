@@ -53,6 +53,9 @@ npx wrangler login
 `wrangler.jsonc` → `vars`:
 - `NOTIFY_HOUR` (default `7`) and `TIMEZONE` (default `America/Los_Angeles`): when the daily push goes
   out. Boards are rescanned around the clock, about once an hour each.
+- `ALERT_MIN_SCORE` (85), `ALERT_EVERY_HOURS` (2), `QUIET_START`/`QUIET_END` (22/7): a push when new
+  postings score at or above the threshold, at most once per interval, never in quiet hours. A
+  "ready to submit" push also goes out a few minutes after Claude finishes preparing flagged jobs.
 - Add or remove companies by editing the `boards` table, e.g.
   `npx wrangler d1 execute job-radar --remote --command "INSERT INTO boards (slug, ats, company, startup) VALUES ('stripe', 'greenhouse', 'Stripe', 0)"`.
 

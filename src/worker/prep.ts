@@ -22,7 +22,10 @@ export async function requestPrep(env: Env, now = new Date()): Promise<{ status:
     }
   }
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  // The routine webhook is an Anthropic API endpoint: it needs anthropic-version, and an
+  // optional anthropic-beta value (PREP_WEBHOOK_BETA) if the trigger's example request shows one.
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' };
+  if (env.PREP_WEBHOOK_BETA) headers['anthropic-beta'] = env.PREP_WEBHOOK_BETA;
   if (env.PREP_WEBHOOK_TOKEN) headers.Authorization = `Bearer ${env.PREP_WEBHOOK_TOKEN}`;
   const text = `Prepare now: ${flagged} flagged job${flagged === 1 ? '' : 's'} in Job Radar (requested ${now.toISOString()}).`;
   let r: Response;

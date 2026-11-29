@@ -40,6 +40,11 @@
     "VAPID_SUBJECT": "https://job-radar.ryanfoundoulis.workers.dev",
     // Local hour (0-23) and IANA timezone for the daily notification.
     "NOTIFY_HOUR": "7",
-    "TIMEZONE": "America/Los_Angeles"
+    "TIMEZONE": "America/Los_Angeles",
+    // Strong-match alerts: score threshold, minimum hours between alerts, and local quiet hours.
+    "ALERT_MIN_SCORE": "85",
+    "ALERT_EVERY_HOURS": "2",
+    "QUIET_START": "22",
+    "QUIET_END": "7"
   }
 }

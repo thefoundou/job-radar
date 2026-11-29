@@ -45,6 +45,25 @@ export async function pushAll(env: Env): Promise<string> {
   return `push: ${ok} sent, ${gone} expired, ${failed} failed`;
 }
 
+export interface PushMessage { title: string; body: string; url: string; tag: string; at?: string }
+
+/** Pushes carry no payload, so the text is stored here and the service worker fetches it. */
+export async function setPushMessage(env: Env, msg: PushMessage): Promise<void> {
+  await env.DB.prepare(`INSERT INTO state (key, value) VALUES ('push_message', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify({ ...msg, at: new Date().toISOString() })).run();
+}
+
+/** The message for the most recent push; falls back to the daily digest. */
+export async function currentPushMessage(env: Env): Promise<PushMessage> {
+  const row = await env.DB.prepare(`SELECT value FROM state WHERE key = 'push_message'`).first<{ value: string }>();
+  if (row) {
+    const m = JSON.parse(row.value) as PushMessage;
+    if (m.at && Date.now() - new Date(m.at).getTime() < 6 * 3600_000) return m;
+  }
+  const d = await digest(env);
+  return { title: d.title, body: d.body, url: '/#today', tag: 'daily-digest' };
+}
+
 /** Once per local day, at NOTIFY_HOUR: notify if there is anything new or ready. */
 export async function sendDailyNotification(env: Env, day: string): Promise<string | null> {
   const last = await env.DB.prepare(`SELECT value FROM state WHERE key = 'last_notified_day'`).first<{ value: string }>();
@@ -53,6 +72,7 @@ export async function sendDailyNotification(env: Env, day: string): Promise<stri
     ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(day).run();
   const d = await digest(env);
   if (d.newToday === 0 && d.ready === 0) return 'nothing to notify';
+  await setPushMessage(env, { title: d.title, body: d.body, url: '/#today', tag: 'daily-digest' });
   return pushAll(env);
 }
 

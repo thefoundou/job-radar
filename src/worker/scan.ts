@@ -5,6 +5,7 @@
 import { boardUrl, fetchJSON, normalize, normalizeGreenhouseDetail, prefixFor, type Ats, type Posting } from '../shared/boards';
 import { isRelevant, scoreJob } from '../shared/score';
 import { localNow, type Env } from './env';
+import { maybeSendPrepDone, maybeSendStrongAlert } from './alerts';
 import { sendDailyNotification } from './push';
 
 const RESCAN_AFTER_MINUTES = 55;
@@ -31,7 +32,16 @@ export async function tick(env: Env, now = new Date()): Promise<string> {
   if (board) did = await scanBoard(env, board, day, now);
   else did = `backfilled ${await backfillDescriptions(env, now)} descriptions`;
 
-  if (hour === notifyHour) {
+  // Event alerts (each is a no-op unless something is pending). At most one per tick: pushes
+  // carry no payload and share one stored message, so a second alert waits for the next minute.
+  for (const alert of [maybeSendPrepDone, maybeSendStrongAlert]) {
+    try {
+      const sent = await alert(env, now);
+      if (sent) { did += `; ${sent}`; break; }
+    } catch (e) { console.error('alert failed', e); }
+  }
+
+  if (hour === notifyHour && !/alert \(/.test(did)) {
     const sent = await sendDailyNotification(env, day);
     if (sent) {
       did += `; ${sent}`;

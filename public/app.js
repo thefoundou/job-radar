@@ -211,7 +211,7 @@ async function refreshPushUi() {
   }
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
-  status.textContent = sub ? 'On. You get one summary each morning when there is something new.' :
+  status.textContent = sub ? 'On.' :
     Notification.permission === 'denied' ? 'Blocked in system settings. Allow notifications for Job Radar to turn them on.' : 'Off.';
   $('#push-on').hidden = !!sub; $('#push-off').hidden = !sub; $('#push-test').hidden = !sub;
 }

@@ -1,5 +1,6 @@
 import { localNow, type Env } from './env';
-import { digest, pushAll } from './push';
+import { notePrepReady } from './alerts';
+import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
 import { prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 
@@ -45,6 +46,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   }
 
   if (path === '/api/digest' && m === 'GET') return json(await digest(env));
+  if (path === '/api/push/message' && m === 'GET') return json(await currentPushMessage(env));
 
   if (path === '/api/jobs' && m === 'GET') {
     const where: string[] = [];
@@ -105,9 +107,12 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
         dateOrNull('applied_on'); dateOrNull('interview_at');
       } catch (e) { return bad((e as Error).message); }
       if (!sets.length) return bad('nothing to update');
+      const before = body.status === 'ready_to_submit'
+        ? await env.DB.prepare('SELECT status FROM jobs WHERE id = ?').bind(id).first<{ status: string }>() : null;
       sets.push('updated_at = ?'); args.push(new Date().toISOString());
       const res = await env.DB.prepare(`UPDATE jobs SET ${sets.join(', ')} WHERE id = ?`).bind(...args, id).run();
       if (!res.meta.changes) return bad('not found', 404);
+      if (before && before.status !== 'ready_to_submit') await notePrepReady(env, id);
       const r = await env.DB.prepare(`SELECT ${LIST_COLS} FROM jobs WHERE id = ?`).bind(id).first();
       return json(parseRow(r));
     }
@@ -143,7 +148,10 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     } else await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
     return json({ ok: true });
   }
-  if (path === '/api/push/test' && m === 'POST') return json({ result: await pushAll(env) });
+  if (path === '/api/push/test' && m === 'POST') {
+    await setPushMessage(env, { title: 'Job Radar', body: 'Test notification: alerts are working.', url: '/#settings', tag: 'test' });
+    return json({ result: await pushAll(env) });
+  }
 
   return bad('not found', 404);
 }
