@@ -25,6 +25,7 @@ export interface Env {
   MAIL_JUNK_ACTION?: string;    // "archive" (default: label Radar-Junk, out of the inbox) or "trash"
   MAIL_REVIEW_WEBHOOK_URL?: string;   // secret: Claude "mail review" routine webhook (optional)
   MAIL_REVIEW_WEBHOOK_TOKEN?: string; // secret: bearer token for that webhook, if any
+  PREP_DAILY_HOUR?: string;     // local hour the app calls the prep routine if there's work (default 6; "off" disables)
   STUDY_TRIGGER?: string;       // when interview research starts: "applied" (default) or "interview"
 }
 

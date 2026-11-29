@@ -9,6 +9,7 @@ import { maybeSendPrepDone, maybeSendStrongAlert } from './alerts';
 import { sendDailyNotification } from './push';
 import { checkMail, mailDue, maybeRequestMailReview, maybeSendMailAlert } from './mail';
 import { maybeSendStudyReady } from './study';
+import { checkFlaggedForms, maybeDailyPrep } from './prep';
 
 const RESCAN_AFTER_MINUTES = 55;
 const BACKFILL_PER_TICK = 8;
@@ -39,8 +40,14 @@ export async function tick(env: Env, now = new Date()): Promise<string> {
   } else {
     const board = await nextDueBoard(env, now);
     if (board) did = await scanBoard(env, board, day, now);
-    else did = `backfilled ${await backfillDescriptions(env, now)} descriptions`;
+    else {
+      const forms = await checkFlaggedForms(env, now).catch(() => 0);
+      did = forms ? `checked ${forms} application forms` : `backfilled ${await backfillDescriptions(env, now)} descriptions`;
+    }
   }
+
+  const daily = await maybeDailyPrep(env, now).catch((e) => `daily prep failed: ${(e as Error).message}`);
+  if (daily) did += `; ${daily}`;
 
   // Event alerts (each is a no-op unless something is pending). At most one per tick: pushes
   // carry no payload and share one stored message, so a second alert waits for the next minute.

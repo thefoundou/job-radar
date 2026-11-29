@@ -70,6 +70,18 @@ Variables and Secrets, type *Secret*): `PREP_WEBHOOK_URL` and, if the webhook sh
 `PREP_WEBHOOK_TOKEN` (sent as `Authorization: Bearer …`). Requests are limited to one per 10 minutes.
 The button is hidden until `PREP_WEBHOOK_URL` is set.
 
+**Daily run, only when there's work:** at `PREP_DAILY_HOUR` (local, default 6; `"off"` disables)
+the cron calls the same webhook if a job is flagged or interview research is due, and skips the
+call otherwise (and if a run was requested in the last 3 hours). Turn off the routine's own schedule.
+
+**Application-form check:** when a job is flagged (and again daily while it stays flagged) the
+Worker reads its form from the board's public API (Greenhouse `?questions=true`, Ashby's job-posting
+GraphQL, Lever's apply page) and stores `form` on the job: the fields, any writing prompts, optional
+catch-all boxes, no-AI language, required exercises, whether a cover letter is accepted, and a
+`verdict` (`ok` / `needs_input`). Rules: `src/shared/forms.ts`. `GET /api/prep/queue?limit=5` hands
+the routine the top flagged jobs with description, form and company profile in one call;
+`POST /api/jobs/<id>/form` rechecks one form.
+
 ## Application inbox (Gmail)
 
 Applications use a dedicated Gmail address (`MAIL_ADDRESS`, rfoundoulis@gmail.com). The Worker reads

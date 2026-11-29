@@ -52,6 +52,8 @@
     "MAIL_EVERY_MINUTES": "5",
     // "archive" moves clear junk out of the inbox under the Radar-Junk label; "trash" bins it (30-day undo).
     "MAIL_JUNK_ACTION": "archive",
-    "STUDY_TRIGGER": "interview"
+    "STUDY_TRIGGER": "interview",
+    // Local hour the app calls the "Job Radar prep" routine, only if a job is flagged or research is due.
+    "PREP_DAILY_HOUR": "6"
   }
 }

@@ -1,7 +1,7 @@
 import { localNow, type Env } from './env';
 import { notePrepReady } from './alerts';
 import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
-import { prepStatus, requestPrep } from './prep';
+import { checkJobForm, parseForm, prepQueue, prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 import { companyInfo, companyPatch, upsertCompany } from './companies';
 import { checkMail, mailStatus, maybeRequestMailReview } from './mail';
@@ -83,13 +83,27 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     return json({ total: total?.n ?? 0, jobs: rs.results.map(parseRow) });
   }
 
+  // One call for the prep routine: top flagged jobs with description, form check, company profile.
+  if (path === '/api/prep/queue' && m === 'GET') {
+    const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '5', 10) || 5, 1), 10);
+    return json(await prepQueue(env, limit));
+  }
+  const formMatch = path.match(/^\/api\/jobs\/([A-Za-z0-9:_%.-]+)\/form$/);
+  if (formMatch && m === 'POST') {
+    const id = decodeURIComponent(formMatch[1]);
+    const verdict = await checkJobForm(env, id);
+    if (verdict === 'not found') return bad('not found', 404);
+    const r = await env.DB.prepare('SELECT form FROM jobs WHERE id = ?').bind(id).first<{ form: string }>();
+    return json(parseForm(r?.form));
+  }
+
   const jobMatch = path.match(/^\/api\/jobs\/([A-Za-z0-9:_%.-]+)$/);
   if (jobMatch) {
     const id = decodeURIComponent(jobMatch[1]);
     if (m === 'GET') {
-      const r = await env.DB.prepare(`SELECT ${LIST_COLS}, description FROM jobs WHERE id = ?`).bind(id).first<any>();
+      const r = await env.DB.prepare(`SELECT ${LIST_COLS}, description, form FROM jobs WHERE id = ?`).bind(id).first<any>();
       if (!r) return bad('not found', 404);
-      return json({ ...parseRow(r), company_info: await companyInfo(env, r.company, r.location) });
+      return json({ ...parseRow(r), form: parseForm(r.form), company_info: await companyInfo(env, r.company, r.location) });
     }
     if (m === 'PATCH') {
       let body: any;
@@ -122,6 +136,8 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
       const res = await env.DB.prepare(`UPDATE jobs SET ${sets.join(', ')} WHERE id = ?`).bind(...args, id).run();
       if (!res.meta.changes) return bad('not found', 404);
       if (before && before.status !== 'ready_to_submit') await notePrepReady(env, id);
+      // Check the application form as soon as Ryan flags a job (best effort; cron retries).
+      if (body.status === 'flagged') await checkJobForm(env, id).catch(() => null);
       const r = await env.DB.prepare(`SELECT ${LIST_COLS} FROM jobs WHERE id = ?`).bind(id).first();
       return json(parseRow(r));
     }
