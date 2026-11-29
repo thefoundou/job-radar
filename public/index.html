@@ -79,6 +79,30 @@
       <div class="list" id="closed-list"></div>
     </section>
 
+    <section id="view-study" class="view" hidden aria-labelledby="h-study">
+      <h1 id="h-study" class="sr-only">Study</h1>
+      <div id="study-list-box">
+        <p class="lede" id="study-lede">Loading…</p>
+        <p class="muted small" id="study-how"></p>
+        <div class="list" id="study-list"></div>
+      </div>
+      <div id="study-detail" hidden></div>
+    </section>
+
+    <section id="view-inbox" class="view" hidden aria-labelledby="h-inbox">
+      <h1 id="h-inbox" class="sr-only">Inbox</h1>
+      <p class="muted" id="mail-status">Loading…</p>
+      <div class="actions">
+        <button type="button" class="btn sm" id="mail-check">Check mail now</button>
+        <button type="button" class="btn sm primary" id="mail-review" hidden>Ask Claude to read these</button>
+      </div>
+      <h2>Needs a look</h2>
+      <p class="muted small">Emails the rules couldn’t settle on their own: Claude reads these, or tap Done once you’ve handled one.</p>
+      <div class="list" id="mail-pending"></div>
+      <h2>Handled automatically</h2>
+      <div class="list" id="mail-recent"></div>
+    </section>
+
     <section id="view-settings" class="view" hidden aria-labelledby="h-set">
       <h1 id="h-set" class="sr-only">Settings</h1>
       <div class="card">
@@ -109,6 +133,8 @@
     <a href="#today" data-view="today">Today</a>
     <a href="#found" data-view="found">Found</a>
     <a href="#pipeline" data-view="pipeline">Pipeline</a>
+    <a href="#study" data-view="study">Study</a>
+    <a href="#inbox" data-view="inbox">Inbox <span class="badge" id="inbox-badge" hidden></span></a>
     <a href="#settings" data-view="settings">Settings</a>
   </nav>
 
@@ -129,6 +155,7 @@
         <button type="button" class="btn" data-set="skipped">Skip</button>
         <button type="button" class="btn" data-set="applied">Mark applied</button>
       </div>
+      <a class="btn" id="d-study" href="#study" hidden>Study plan for this company</a>
       <section class="company" id="d-company-info" aria-labelledby="d-co-h" hidden>
         <h3 id="d-co-h">Company</h3>
         <div class="actions" id="d-co-links"></div>
@@ -151,6 +178,10 @@
         <textarea id="d-notes" rows="3" maxlength="5000"></textarea>
       </label>
       <div class="actions"><button type="button" class="btn primary" id="d-save">Save</button><span class="muted small" id="d-saved" role="status"></span></div>
+      <section id="d-emails-box" hidden>
+        <h3>Emails</h3>
+        <div class="list" id="d-emails"></div>
+      </section>
       <details class="desc">
         <summary>Job description</summary>
         <div id="d-desc" class="desc-text"></div>

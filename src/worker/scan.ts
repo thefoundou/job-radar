@@ -1,5 +1,5 @@
-// Scheduled work (cron every minute): scan the one board most overdue for its hourly scan,
-// otherwise backfill descriptions; send the daily notification at NOTIFY_HOUR.
+// Scheduled work (cron every minute): read the application inbox every few minutes, else scan
+// the one board most overdue for its hourly scan, otherwise backfill descriptions; send the daily notification at NOTIFY_HOUR.
 // One board per tick keeps each invocation small for the Workers free plan; 60 ticks an
 // hour comfortably covers 43 boards, so every board is rescanned about once an hour.
 import { boardUrl, fetchJSON, normalize, normalizeGreenhouseDetail, prefixFor, type Ats, type Posting } from '../shared/boards';
@@ -7,6 +7,8 @@ import { isRelevant, scoreJob } from '../shared/score';
 import { localNow, type Env } from './env';
 import { maybeSendPrepDone, maybeSendStrongAlert } from './alerts';
 import { sendDailyNotification } from './push';
+import { checkMail, mailDue, maybeRequestMailReview, maybeSendMailAlert } from './mail';
+import { maybeSendStudyReady } from './study';
 
 const RESCAN_AFTER_MINUTES = 55;
 const BACKFILL_PER_TICK = 8;
@@ -27,14 +29,22 @@ export async function tick(env: Env, now = new Date()): Promise<string> {
   const { day, hour } = localNow(env, now);
   const notifyHour = parseInt(env.NOTIFY_HOUR || '7', 10);
 
-  const board = await nextDueBoard(env, now);
+  // Every MAIL_EVERY_MINUTES (default 5) the tick reads the application inbox instead of
+  // scanning a board; the other ~48 ticks an hour still cover all 43 boards.
   let did: string;
-  if (board) did = await scanBoard(env, board, day, now);
-  else did = `backfilled ${await backfillDescriptions(env, now)} descriptions`;
+  if (await mailDue(env, now)) {
+    did = await checkMail(env, now);
+    const review = await maybeRequestMailReview(env, now).catch(() => null);
+    if (review?.status === 200) did += '; asked Claude to review mail';
+  } else {
+    const board = await nextDueBoard(env, now);
+    if (board) did = await scanBoard(env, board, day, now);
+    else did = `backfilled ${await backfillDescriptions(env, now)} descriptions`;
+  }
 
   // Event alerts (each is a no-op unless something is pending). At most one per tick: pushes
   // carry no payload and share one stored message, so a second alert waits for the next minute.
-  for (const alert of [maybeSendPrepDone, maybeSendStrongAlert]) {
+  for (const alert of [maybeSendMailAlert, maybeSendPrepDone, maybeSendStudyReady, maybeSendStrongAlert]) {
     try {
       const sent = await alert(env, now);
       if (sent) { did += `; ${sent}`; break; }

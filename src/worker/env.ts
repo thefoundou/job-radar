@@ -16,6 +16,16 @@ export interface Env {
   ALERT_EVERY_HOURS?: string;   // at most one strong-match alert per this many hours (default 2)
   QUIET_START?: string;         // local hour quiet hours begin (default 22)
   QUIET_END?: string;           // local hour quiet hours end (default 7)
+  // Job-application inbox (Gmail API, see README "Application inbox").
+  GMAIL_CLIENT_ID?: string;     // secret: Google OAuth client id
+  GMAIL_CLIENT_SECRET?: string; // secret: Google OAuth client secret
+  GMAIL_REFRESH_TOKEN?: string; // secret: from `npm run gmail:auth`
+  MAIL_ADDRESS?: string;        // the inbox's address, shown in the app
+  MAIL_EVERY_MINUTES?: string;  // how often to read new mail (default 5)
+  MAIL_JUNK_ACTION?: string;    // "archive" (default: label Radar-Junk, out of the inbox) or "trash"
+  MAIL_REVIEW_WEBHOOK_URL?: string;   // secret: Claude "mail review" routine webhook (optional)
+  MAIL_REVIEW_WEBHOOK_TOKEN?: string; // secret: bearer token for that webhook, if any
+  STUDY_TRIGGER?: string;       // when interview research starts: "applied" (default) or "interview"
 }
 
 /** YYYY-MM-DD and hour in the configured time zone. */

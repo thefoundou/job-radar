@@ -17,9 +17,10 @@ jobs I flag. This repo is Phase 1 of moving the mechanical parts out of Claude.
 | `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. $200K, stack keywords, role focus, years asked, startup. |
 | `src/worker/api.ts` | JSON API for the app (`/api/summary`, `/api/jobs`, `PATCH /api/jobs/:id`, push subscribe/test, `/api/scan-now`). |
 | `src/worker/companies.ts` | Company profiles on each posting: LinkedIn page, NYC office address with a map pin (OpenStreetMap embed; addresses geocoded once through Nominatim and cached in `geocache`), saved contacts, and LinkedIn people searches by title. `GET/PATCH /api/companies/:name`; the Claude prep routine fills gaps when a job is flagged. |
+| `src/worker/mail.ts`, `src/worker/gmail.ts`, `src/shared/mail-rules.ts` | The application inbox. Every 5 minutes one cron tick reads new Gmail messages (5 per run) instead of scanning a board, classifies them with phrase rules, matches them to an application and acts. See **Application inbox** below. |
 | `src/worker/access.ts` | Verifies the Cloudflare Access JWT on every request. With Access not configured the app refuses all requests. |
 | `src/worker/push.ts` | Payload-less Web Push (VAPID). The service worker fetches `/api/digest` to build the notification text. |
-| `public/` | The phone app: Today, Found, Pipeline, Settings. Installable to the iPhone Home Screen. |
+| `public/` | The phone app: Today, Found, Pipeline, Study, Inbox, Settings. Installable to the iPhone Home Screen. |
 | `migrations/` | D1 schema and the initial 43-company watchlist. |
 
 ## One-time setup
@@ -68,6 +69,75 @@ marks them `ready_to_submit` here. Set two Worker secrets (dashboard → job-rad
 Variables and Secrets, type *Secret*): `PREP_WEBHOOK_URL` and, if the webhook shows one,
 `PREP_WEBHOOK_TOKEN` (sent as `Authorization: Bearer …`). Requests are limited to one per 10 minutes.
 The button is hidden until `PREP_WEBHOOK_URL` is set.
+
+## Application inbox (Gmail)
+
+Applications use a dedicated Gmail address (`MAIL_ADDRESS`, rfoundoulis@gmail.com). The Worker reads
+it through the Gmail API with plain rules. No LLM runs here.
+
+| Email | What the Worker does |
+|---|---|
+| Rejection | Job → `rejected`, next step cleared, note added. No push. |
+| "We received your application" | Job → `applied` if it wasn't yet. |
+| Interview request | Job → `recruiter_screen` (if earlier), next step = "Reply to schedule…" with the Calendly/GoodTime/Ashby link, push notification, queued for Claude. |
+| Assessment (HackerRank, CodeSignal, take-home…) | Job → `technical` (if earlier), next step with the link, push, queued for Claude. |
+| Offer | Job → `offer`, push, queued for Claude. |
+| Clear junk (job-alert digests, promotions with an unsubscribe header, no application named) | Labelled `Radar-Junk` and archived (or trashed with `MAIL_JUNK_ACTION=trash`). |
+| Verification codes, personal mail | Left alone. |
+| Anything job-related the rules can't settle (unknown company, several applications at one company, low confidence) | Stored with `review = pending` for Claude. |
+
+Statuses only move forward, and only high-confidence emails matched to exactly one job change one.
+Every processed message gets the Gmail label `Radar-Processed`. The app's **Inbox** tab lists what
+was done and what needs a look; each job's sheet lists its emails.
+
+**One-time setup** (about 10 minutes):
+1. [Google Cloud console](https://console.cloud.google.com/) → new project "Job Radar" → APIs & Services →
+   Library → enable **Gmail API**.
+2. OAuth consent screen → External → app name "Job Radar", your email as support/developer contact →
+   add yourself (the application Gmail) as a test user → then **Publish app** (status *In production*).
+   Unpublished "Testing" apps get refresh tokens that expire after 7 days. Google will warn the app is
+   unverified when you sign in; that's expected for a personal app.
+3. Credentials → Create credentials → OAuth client ID → **Desktop app** → Download JSON.
+4. `npm run gmail:auth -- ~/Downloads/client_secret_….json`, sign in as the application Gmail and allow
+   access. The script stores `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` as Worker
+   secrets without printing them.
+5. `npm run db:migrate:remote` (adds the `emails` table) and `npm run deploy`.
+
+Scope is `gmail.modify`: read, label, archive and trash. The Worker never sends mail and can't
+permanently delete anything.
+
+**Claude review (optional).** Pending emails can be read by a Claude cloud routine ("Job Radar mail
+review"). Set `MAIL_REVIEW_WEBHOOK_URL` (and `MAIL_REVIEW_WEBHOOK_TOKEN` if the trigger shows one) as
+secrets. After a mail check finds pending emails the Worker calls it, at most once every 2 hours and
+never in quiet hours. The Inbox tab also has an **Ask Claude to read these** button. The routine reads
+`GET /api/emails?review=pending&body=1`, updates the job (`PATCH /api/jobs/:id`) and closes the email
+(`PATCH /api/emails/:id {"review":"done","review_note":"…"}`).
+
+API: `GET /api/emails` (`?review=pending|done|none`, `?job_id=`, `?kind=`, `?junk=1`, `?body=1`, `?limit=`),
+`GET|PATCH /api/emails/:id` (`review`, `review_note`, `kind`, `job_id`), `POST /api/mail/check-now`,
+`POST /api/mail/review-now`. `/api/summary` includes `mail` status.
+
+## Study plans (interview prep)
+
+The **Study** tab has one plan per company where I have an active application. When a job
+reaches the trigger status (`STUDY_TRIGGER` in `wrangler.jsonc`: `applied`, the default, or
+`interview` for recruiter screen and later), the company appears in `GET /api/study/due`. The
+Claude prep routine researches interview questions people have reported (Glassdoor's public
+pages, the company's own guides, LeetCode Discuss, Reddit, Blind, first-hand prep-site reports),
+builds a plan for my hours, and saves it with `PUT /api/study/<Company>`. A push goes out
+when it lands. Research is refreshed after 60 days, or with **Refresh research** in the tab,
+which also wakes the routine through the same webhook as Prepare now (10-minute cooldown).
+
+| Endpoint | Use |
+|---|---|
+| `GET /api/study` | The tab's list: roles, prep status, progress, next interview |
+| `GET /api/study/due?limit=2` | Companies the routine should research next |
+| `GET/PUT /api/study/<Company>` | One company's research and plan; PUT validates the shape in `src/worker/study.ts` |
+| `PATCH /api/study/<Company>/items/<id>` `{"done":true}` | Check an item off (kept across refreshes when the id is reused) |
+| `POST /api/study/<Company>/research` | Queue a refresh and wake the routine |
+
+The routine's instructions are in the Job Application repo:
+`.claude/skills/nyc-job-search/references/interview-research.md`.
 
 ## Using it from Claude (Phase 2)
 

@@ -45,6 +45,13 @@
     "ALERT_MIN_SCORE": "85",
     "ALERT_EVERY_HOURS": "2",
     "QUIET_START": "22",
-    "QUIET_END": "7"
+    "QUIET_END": "7",
+    // Application inbox (Gmail API). Secrets GMAIL_CLIENT_ID / _SECRET / _REFRESH_TOKEN come from
+    // `npm run gmail:auth`; until they exist the mail step is skipped. See README.
+    "MAIL_ADDRESS": "rfoundoulis@gmail.com",
+    "MAIL_EVERY_MINUTES": "5",
+    // "archive" moves clear junk out of the inbox under the Radar-Junk label; "trash" bins it (30-day undo).
+    "MAIL_JUNK_ACTION": "archive",
+    "STUDY_TRIGGER": "applied"
   }
 }

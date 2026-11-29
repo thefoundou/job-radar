@@ -22,23 +22,31 @@ export async function requestPrep(env: Env, now = new Date()): Promise<{ status:
     }
   }
 
+  const text = `Prepare now: ${flagged} flagged job${flagged === 1 ? '' : 's'} in Job Radar (requested ${now.toISOString()}).`;
+  const err = await fireRoutine(env, text, { flagged });
+  if (err) return { status: 502, body: { error: err } };
+  await env.DB.prepare(`INSERT INTO state (key, value) VALUES ('last_prep_request', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(now.toISOString()).run();
+  return { status: 200, body: { ok: true, flagged, requested_at: now.toISOString() } };
+}
+
+/** Calls the "Job Radar prep" routine's webhook. Returns an error message, or null on success. */
+export async function fireRoutine(env: Env, text: string, extra: Record<string, unknown> = {}): Promise<string | null> {
+  if (!env.PREP_WEBHOOK_URL) return 'The Claude routine webhook is not set up (PREP_WEBHOOK_URL secret missing).';
   // The routine webhook is an Anthropic API endpoint: it needs anthropic-version, and an
   // optional anthropic-beta value (PREP_WEBHOOK_BETA) if the trigger's example request shows one.
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' };
   if (env.PREP_WEBHOOK_BETA) headers['anthropic-beta'] = env.PREP_WEBHOOK_BETA;
   if (env.PREP_WEBHOOK_TOKEN) headers.Authorization = `Bearer ${env.PREP_WEBHOOK_TOKEN}`;
-  const text = `Prepare now: ${flagged} flagged job${flagged === 1 ? '' : 's'} in Job Radar (requested ${now.toISOString()}).`;
   let r: Response;
   try {
-    r = await fetch(env.PREP_WEBHOOK_URL, { method: 'POST', headers, body: JSON.stringify({ text, flagged }) });
+    r = await fetch(env.PREP_WEBHOOK_URL, { method: 'POST', headers, body: JSON.stringify({ text, ...extra }) });
   } catch (e) {
-    return { status: 502, body: { error: `Couldn't reach Claude: ${(e as Error).message}` } };
+    return `Couldn't reach Claude: ${(e as Error).message}`;
   }
   if (!r.ok) {
     const detail = (await r.text().catch(() => '')).slice(0, 200);
-    return { status: 502, body: { error: `Claude's webhook answered ${r.status}${detail ? `: ${detail}` : ''}` } };
+    return `Claude's webhook answered ${r.status}${detail ? `: ${detail}` : ''}`;
   }
-  await env.DB.prepare(`INSERT INTO state (key, value) VALUES ('last_prep_request', ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(now.toISOString()).run();
-  return { status: 200, body: { ok: true, flagged, requested_at: now.toISOString() } };
+  return null;
 }

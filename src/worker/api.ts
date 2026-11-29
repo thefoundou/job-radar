@@ -4,6 +4,8 @@ import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
 import { prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 import { companyInfo, companyPatch, upsertCompany } from './companies';
+import { checkMail, mailStatus, maybeRequestMailReview } from './mail';
+import { dueCompanies, requestResearch, saveStudy, setItemDone, studyDetail, studyList } from './study';
 
 export const STATUSES = ['new', 'flagged', 'skipped', 'needs_input', 'ready_to_submit', 'applied', 'recruiter_screen', 'technical',
   'onsite', 'offer', 'rejected', 'withdrawn', 'ghosted'] as const;
@@ -15,6 +17,9 @@ const bad = (msg: string, status = 400) => json({ error: msg }, status);
 
 const LIST_COLS = `id, company, title, location, url, comp_text, comp_min, comp_max, first_seen, last_seen, closed,
   score, score_reasons, status, notes, next_step, applied_on, interview_at, resume_file, cover_letter_file, updated_at`;
+
+const EMAIL_KINDS = ['rejection', 'received', 'interview', 'assessment', 'offer', 'next_steps', 'verification', 'junk', 'other'];
+const parseEmail = (r: any) => r && ({ ...r, signals: JSON.parse(r.signals || '[]'), links: JSON.parse(r.links || '[]') });
 
 const parseRow = (r: any) => r && ({ ...r, score_reasons: JSON.parse(r.score_reasons || '[]'), closed: !!r.closed });
 
@@ -44,7 +49,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     const boards = await env.DB.prepare(
       `SELECT COUNT(*) AS total, SUM(last_error IS NOT NULL) AS failing FROM boards WHERE enabled = 1`,
     ).first();
-    return json({ day, counts, scans: scans.results, boards, prep: await prepStatus(env) });
+    return json({ day, counts, scans: scans.results, boards, prep: await prepStatus(env), mail: await mailStatus(env) });
   }
 
   if (path === '/api/digest' && m === 'GET') return json(await digest(env));
@@ -138,6 +143,100 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
       try { cols = companyPatch(await req.json()); } catch (e) { return bad(e instanceof SyntaxError ? 'invalid JSON' : (e as Error).message); }
       await upsertCompany(env, name, cols);
       return json(await companyInfo(env, name, ''));
+    }
+    return bad('method not allowed', 405);
+  }
+
+  // Application inbox. List: ?review=pending|done|none, ?job_id=, ?kind=, ?limit=, ?body=1.
+  if (path === '/api/emails' && m === 'GET') {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    const review = url.searchParams.get('review');
+    if (review) { if (!['pending', 'done', 'none'].includes(review)) return bad('unknown review'); where.push('review = ?'); args.push(review); }
+    const jobId = url.searchParams.get('job_id');
+    if (jobId) { where.push('job_id = ?'); args.push(jobId); }
+    const kind = url.searchParams.get('kind');
+    if (kind) { where.push('kind = ?'); args.push(kind); }
+    else if (url.searchParams.get('junk') !== '1') where.push(`kind <> 'junk'`);
+    const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') ?? '30', 10) || 30));
+    const cols = `id, thread_id, received_at, from_addr, from_name, subject, snippet, kind, confidence, signals, links, company, job_id,
+      action, review, review_reason, review_note${url.searchParams.get('body') === '1' ? ', body' : ''}`;
+    const rs = await env.DB.prepare(`SELECT ${cols} FROM emails ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY received_at DESC LIMIT ?`).bind(...args, limit).all<any>();
+    return json(rs.results.map(parseEmail));
+  }
+  const emailMatch = path.match(/^\/api\/emails\/([A-Za-z0-9_-]{1,64})$/);
+  if (emailMatch) {
+    const id = emailMatch[1];
+    if (m === 'GET') {
+      const r = await env.DB.prepare('SELECT * FROM emails WHERE id = ?').bind(id).first<any>();
+      return r ? json(parseEmail(r)) : bad('not found', 404);
+    }
+    if (m === 'PATCH') {
+      let body: any;
+      try { body = await req.json(); } catch { return bad('invalid JSON'); }
+      const sets: string[] = [];
+      const args: unknown[] = [];
+      if (body.review !== undefined) {
+        if (!['pending', 'done', 'none'].includes(body.review)) return bad('review must be pending, done or none');
+        sets.push('review = ?'); args.push(body.review);
+      }
+      if (body.review_note !== undefined) {
+        if (typeof body.review_note !== 'string' || body.review_note.length > 2000) return bad('review_note must be a string up to 2000 chars');
+        sets.push('review_note = ?'); args.push(body.review_note);
+      }
+      if (body.kind !== undefined) {
+        if (!EMAIL_KINDS.includes(body.kind)) return bad('unknown kind');
+        sets.push('kind = ?'); args.push(body.kind);
+      }
+      if (body.job_id !== undefined) {
+        if (body.job_id !== null && (typeof body.job_id !== 'string' || body.job_id.length > 100)) return bad('job_id must be a string or null');
+        if (body.job_id && !(await env.DB.prepare('SELECT 1 FROM jobs WHERE id = ?').bind(body.job_id).first())) return bad('no such job');
+        sets.push('job_id = ?'); args.push(body.job_id);
+      }
+      if (!sets.length) return bad('nothing to update');
+      const res = await env.DB.prepare(`UPDATE emails SET ${sets.join(', ')} WHERE id = ?`).bind(...args, id).run();
+      if (!res.meta.changes) return bad('not found', 404);
+      return json(parseEmail(await env.DB.prepare('SELECT * FROM emails WHERE id = ?').bind(id).first()));
+    }
+    return bad('method not allowed', 405);
+  }
+  if (path === '/api/mail/check-now' && m === 'POST') return json({ result: await checkMail(env), mail: await mailStatus(env) });
+  if (path === '/api/mail/review-now' && m === 'POST') {
+    const r = await maybeRequestMailReview(env, new Date(), true);
+    return json(r.body, r.status);
+  }
+
+  // Interview prep / study plans (one per company). The routine reads /api/study/due and PUTs results.
+  if (path === '/api/study' && m === 'GET') return json(await studyList(env));
+  if (path === '/api/study/due' && m === 'GET') {
+    const limit = Math.min(10, Math.max(1, parseInt(url.searchParams.get('limit') ?? '3', 10) || 3));
+    return json(await dueCompanies(env, new Date(), limit));
+  }
+  const studyMatch = path.match(/^\/api\/study\/([^/]+)(?:\/(research|items\/([A-Za-z0-9_-]{1,40})))?$/);
+  if (studyMatch) {
+    let company: string;
+    try { company = decodeURIComponent(studyMatch[1]); } catch { return bad('bad company name'); }
+    if (!company || company.length > 100) return bad('bad company name');
+    if (!studyMatch[2]) {
+      if (m === 'GET') return json(await studyDetail(env, company));
+      if (m === 'PUT') {
+        let body: unknown;
+        try { body = await req.json(); } catch { return bad('invalid JSON'); }
+        try { return json(await saveStudy(env, company, body)); } catch (e) { return bad((e as Error).message); }
+      }
+      return bad('method not allowed', 405);
+    }
+    if (studyMatch[2] === 'research' && m === 'POST') {
+      const r = await requestResearch(env, company);
+      return json(r.body, r.status);
+    }
+    if (studyMatch[3] && m === 'PATCH') {
+      let body: any;
+      try { body = await req.json(); } catch { return bad('invalid JSON'); }
+      if (typeof body?.done !== 'boolean') return bad('done must be true or false');
+      await setItemDone(env, company, studyMatch[3], body.done);
+      return json({ ok: true });
     }
     return bad('method not allowed', 405);
   }

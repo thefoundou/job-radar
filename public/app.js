@@ -7,7 +7,12 @@ const STATUS_LABEL = {
   recruiter_screen: 'Recruiter screen', technical: 'Technical', onsite: 'Onsite', offer: 'Offer',
   rejected: 'Rejected', withdrawn: 'Withdrawn', ghosted: 'No reply',
 };
-const VIEWS = ['today', 'found', 'pipeline', 'settings'];
+const VIEWS = ['today', 'found', 'pipeline', 'study', 'inbox', 'settings'];
+const STUDY_STATUSES = ['applied', 'recruiter_screen', 'technical', 'onsite', 'offer'];
+const KIND_LABEL = {
+  rejection: 'Rejection', received: 'Application received', interview: 'Interview', assessment: 'Assessment', offer: 'Offer',
+  next_steps: 'Recruiter email', verification: 'Code', junk: 'Junk', other: 'Other',
+};
 const PAGE = 30;
 
 const state = { found: { status: 'new', q: '', minScore: '70', sort: 'score', offset: 0 }, current: null };
@@ -111,6 +116,9 @@ async function refreshSummary() {
     stat(c.active, 'Applied', 'pipeline'),
     stat(c.interviewing, 'Interviewing', 'pipeline'),
     stat(c.offers, 'Offers', 'pipeline'));
+  const badge = $('#inbox-badge');
+  const pendingMail = s.mail?.pending_review || 0;
+  badge.hidden = !pendingMail; badge.textContent = String(pendingMail);
   const last = (s.scans || [])[0];
   $('#scan-status').textContent = last
     ? `Last scan ${fmtDay(last.day)}: ${last.ok} of ${s.boards?.total ?? '?'} boards OK, ${last.new_count} new postings. ${s.boards?.failing ? `${s.boards.failing} board(s) failing.` : ''}`
@@ -186,6 +194,182 @@ async function loadPipeline() {
   fillList($('#ready-list'), ready.jobs, 'Nothing waiting. Flag jobs on Found and Claude prepares them.');
   fillList($('#active-list'), active.jobs, 'No applications in progress yet.');
   fillList($('#closed-list'), closed.jobs, 'None.');
+}
+
+// ---------- Study ----------
+const Q_LABEL = { coding: 'Coding and practical', design: 'System design', product: 'Product', behavioral: 'Behavioral', domain: 'Domain and stack', other: 'Other' };
+const PREP_LABEL = { ready: 'Plan ready', queued: 'Researching', waiting: 'Research queued', not_started: 'Not started' };
+const hrs = (min) => (min >= 60 ? `${Math.round(min / 6) / 10} h` : `${min} min`);
+function untilText(iso) {
+  const d = new Date(iso); const days = Math.ceil((d - Date.now()) / 86_400_000);
+  const when = d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return days <= 0 ? `Interview today · ${when}` : `Interview in ${days} day${days === 1 ? '' : 's'} · ${when}`;
+}
+const studyHref = (company) => `#study/${encodeURIComponent(company)}`;
+
+async function loadStudy(arg) {
+  const company = arg ? decodeURIComponent(arg) : '';
+  $('#study-list-box').hidden = !!company;
+  $('#study-detail').hidden = !company;
+  if (company) return loadStudyDetail(company);
+  const list = await api('/api/study');
+  const ready = list.filter((c) => c.prep === 'ready').length;
+  const soon = list.find((c) => c.next_interview);
+  $('#study-lede').replaceChildren(
+    el('b', { text: String(ready) }), ` study plan${ready === 1 ? '' : 's'} ready`,
+    soon ? `. Next interview: ${soon.company}.` : '.');
+  $('#study-how').textContent = 'When you apply, Claude looks up interview questions people have reported for that company (Glassdoor, LeetCode Discuss, Reddit, Blind, prep sites) and builds a plan for your hours. One plan covers every role at a company.';
+  $('#study-list').replaceChildren(...(list.length ? list.map(studyCard)
+    : [el('p', { class: 'empty', text: 'No applications in progress yet. Plans appear here once you apply.' })]));
+}
+
+function studyCard(c) {
+  const pct = c.progress.total ? Math.round((100 * c.progress.done) / c.progress.total) : 0;
+  return el('a', { class: 'study-co', href: studyHref(c.company), style: 'text-decoration:none' },
+    el('span', { class: 'co', text: c.company }),
+    el('span', { class: `chip p-${c.prep}`, text: c.stale ? 'Research is old' : PREP_LABEL[c.prep] || c.prep }),
+    el('span', { class: 'roles', text: c.jobs.map((j) => `${j.title} (${STATUS_LABEL[j.status] || j.status})`).join(' · ') }),
+    c.next_interview ? el('span', { class: 'meta' }, el('span', { class: 'chip soon', text: untilText(c.next_interview) })) : null,
+    c.progress.total ? el('span', { class: 'bar', role: 'img', 'aria-label': `${pct}% done` }, el('span', { style: `width:${pct}%` })) : null,
+    c.progress.total ? el('span', { class: 'meta', text: `${c.progress.done} of ${c.progress.total} done · about ${hrs(c.progress.minutes_left)} left` }) : null);
+}
+
+async function loadStudyDetail(company) {
+  const box = $('#study-detail');
+  const d = await api(`/api/study/${encodeURIComponent(company)}`);
+  const plan = d.plan || {}; const intel = d.intel || {};
+  const items = (plan.sections || []).flatMap((s) => s.items || []);
+  const done = new Set(Object.keys(d.done || {}));
+  const progress = el('p', { class: 'muted small' });
+  const bar = el('span', {});
+  const refreshProgress = () => {
+    const left = items.filter((i) => !done.has(i.id));
+    progress.textContent = items.length ? `${items.length - left.length} of ${items.length} done · about ${hrs(left.reduce((a, i) => a + (i.minutes || 0), 0))} left` : '';
+    bar.style.width = `${items.length ? Math.round((100 * (items.length - left.length)) / items.length) : 0}%`;
+  };
+
+  const researchBtn = el('button', { type: 'button', class: 'btn sm', text: d.prep === 'ready' ? 'Refresh research' : 'Research now',
+    onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try { const r = await api(`/api/study/${encodeURIComponent(company)}/research`, { method: 'POST' }); toast(r.note || 'Queued'); loadStudyDetail(company); }
+      catch (err) { toast(err.message); b.disabled = false; }
+    } });
+
+  const upcoming = (d.jobs || []).map((j) => j.interview_at).filter(Boolean).sort().find((t) => new Date(t) > Date.now() - 86_400_000);
+  const head = el('div', { class: 'sd-head card' },
+    el('h2', { class: 'co-name', text: company }),
+    el('div', { class: 'chips' }, ...(d.jobs || []).map((j) => el('button', { type: 'button', class: `chip status st-${j.status}`, text: `${j.title} · ${STATUS_LABEL[j.status] || j.status}`, onclick: () => openDetail(j.id) }))),
+    upcoming ? el('span', {}, el('span', { class: 'chip soon', text: untilText(upcoming) })) : null,
+    el('p', { class: 'muted small', text: d.researched_at
+      ? `Researched ${new Date(d.researched_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}${d.glassdoor ? ' · includes Glassdoor' : ' · Glassdoor not read yet'}${d.prep === 'queued' ? ' · refresh in progress' : ''}`
+      : d.prep === 'queued' ? 'Claude is researching this company. The plan usually lands within 20 minutes of a run starting.'
+      : 'Not researched yet. It runs automatically after you apply, or tap Research now.' }),
+    items.length ? el('span', { class: 'bar' }, bar) : null, progress,
+    el('div', { class: 'actions' }, researchBtn));
+
+  const parts = [el('button', { type: 'button', class: 'back', text: '‹ All study plans', onclick: () => { location.hash = 'study'; } }), head];
+
+  if ((intel.summary || []).length) {
+    parts.push(el('h2', { text: 'Bottom line' }),
+      el('div', { class: 'card' }, el('ol', { class: 'bottom-line' }, ...intel.summary.map((t) => el('li', { text: t })))));
+  }
+  if ((plan.notes || []).length || (plan.sections || []).length) {
+    parts.push(el('h2', { text: 'Your plan' }));
+    for (const n of plan.notes || []) parts.push(el('div', { class: 'card' }, el('p', { class: 'muted', text: n })));
+    for (const sec of plan.sections || []) {
+      const secMin = (sec.items || []).reduce((a, i) => a + (i.minutes || 0), 0);
+      parts.push(el('div', { class: 'card plan-sec' },
+        el('h3', { text: sec.title }),
+        sec.when || secMin ? el('p', { class: 'muted small when', text: [sec.when, secMin ? `about ${hrs(secMin)}` : ''].filter(Boolean).join(' · ') }) : null,
+        ...(sec.items || []).map((it) => planItem(company, it, done, refreshProgress))));
+    }
+  }
+  if ((intel.loop || []).length) {
+    parts.push(el('h2', { text: 'Reported interview loop' }),
+      el('div', { class: 'card loop' }, ...intel.loop.map((s) => el('div', {},
+        el('b', { text: s.stage }), el('span', { text: s.detail }),
+        el('span', { class: 'chips' }, confChip(s.confidence), s.source ? el('span', { class: 'src', text: s.source }) : null)))));
+  }
+  const qs = intel.questions || [];
+  if (qs.length) {
+    parts.push(el('h2', { text: 'Reported questions' }));
+    for (const type of Object.keys(Q_LABEL)) {
+      const group = qs.filter((q) => q.type === type);
+      if (!group.length) continue;
+      parts.push(el('div', { class: 'card q-group' }, el('h3', { text: Q_LABEL[type] }),
+        ...group.map((q) => el('div', { class: 'q' }, el('span', { text: q.text }),
+          el('span', { class: 'chips' }, confChip(q.confidence), ...(q.roles || []).map((r) => el('span', { class: 'chip', text: r })),
+            q.source ? el('span', { class: 'src', text: q.source }) : null)))));
+    }
+  }
+  if ((intel.sources || []).length) {
+    parts.push(el('h2', { text: 'Sources' }),
+      el('div', { class: 'card' }, el('ul', { class: 'sources' }, ...intel.sources.filter((x) => safeUrl(x.url)).map((x) =>
+        el('li', {}, el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.title }))))));
+  }
+  box.replaceChildren(...parts);
+  refreshProgress();
+}
+
+const confChip = (c) => el('span', { class: `chip c-${c}`, text: c === 'high' ? 'Confirmed' : c === 'medium' ? 'One report' : 'Unverified' });
+
+function planItem(company, it, done, onChange) {
+  const id = `it-${it.id}`;
+  const row = el('div', { class: 'item' + (done.has(it.id) ? ' done' : '') });
+  const box = el('input', { type: 'checkbox', id, checked: done.has(it.id),
+    onchange: async () => {
+      const v = box.checked;
+      row.classList.toggle('done', v); v ? done.add(it.id) : done.delete(it.id); onChange();
+      try { await api(`/api/study/${encodeURIComponent(company)}/items/${encodeURIComponent(it.id)}`, { method: 'PATCH', body: JSON.stringify({ done: v }) }); }
+      catch (e) { box.checked = !v; row.classList.toggle('done', !v); v ? done.delete(it.id) : done.add(it.id); onChange(); toast(e.message); }
+    } });
+  row.append(box, el('label', { class: 'task', for: id, text: it.task }));
+  const sub = [it.minutes ? el('span', { text: hrs(it.minutes) }) : null, it.role ? el('span', { class: 'chip', text: it.role }) : null,
+    safeUrl(it.url) ? extLink(it.url, 'Open') : null].filter(Boolean);
+  if (sub.length) row.append(el('span', { class: 'sub' }, ...sub));
+  if (it.why) row.append(el('p', { class: 'why', text: it.why }));
+  return row;
+}
+
+// ---------- Inbox ----------
+const fmtTime = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function gmailUrl(m, address) {
+  return `https://mail.google.com/mail/${address ? `?authuser=${encodeURIComponent(address)}` : 'u/0/'}#all/${encodeURIComponent(m.thread_id)}`;
+}
+function emailCard(m, { address, inJob = false } = {}) {
+  const card = el('div', { class: `email k-${m.kind}` },
+    el('span', { class: 'co', text: m.company || m.from_name || m.from_addr }),
+    el('span', { class: `chip kind k-${m.kind}`, text: KIND_LABEL[m.kind] || m.kind }),
+    el('span', { class: 'title', text: m.subject || '(no subject)' }),
+    el('span', { class: 'meta', text: [fmtTime(m.received_at), m.from_addr].join(' · ') }),
+    m.action ? el('span', { class: 'meta', text: `Did: ${m.action}` }) : null,
+    m.review === 'pending' && m.review_reason ? el('span', { class: 'meta todo', text: `Why it needs a look: ${m.review_reason}` }) : null,
+    m.review_note ? el('span', { class: 'meta', text: `Claude: ${m.review_note}` }) : null,
+    el('span', { class: 'actions' },
+      ...(m.links || []).filter(safeUrl).slice(0, 2).map((u) => extLink(u, /calendly|goodtime|cal\.com|schedul|book/i.test(u) ? 'Pick a time' : /meet|zoom|teams/i.test(u) ? 'Join link' : 'Open assessment', 'btn sm primary')),
+      extLink(gmailUrl(m, address), 'Open in Gmail'),
+      m.job_id && !inJob ? el('button', { type: 'button', class: 'btn sm', text: 'Open job', onclick: () => openDetail(m.job_id) }) : null,
+      m.review === 'pending' ? el('button', { type: 'button', class: 'btn sm', text: 'Done',
+        onclick: async () => {
+          try { await api(`/api/emails/${encodeURIComponent(m.id)}`, { method: 'PATCH', body: JSON.stringify({ review: 'done', review_note: 'Handled by Ryan' }) }); card.remove(); refreshSummary(); }
+          catch (e) { toast(e.message); }
+        } }) : null));
+  return card;
+}
+async function loadInbox() {
+  const s = await refreshSummary();
+  const ms = s.mail || {};
+  const [pending, recent] = await Promise.all([api('/api/emails?review=pending&limit=50'), api('/api/emails?limit=40')]);
+  const lastErr = ms.last_error ? ` Last error: ${ms.last_error.replace(/^\S+ /, '')}` : '';
+  $('#mail-status').textContent = !ms.configured
+    ? 'Not connected yet. Run npm run gmail:auth in the job-radar folder to connect the application inbox (see README).'
+    : `Reading ${ms.address || 'the application inbox'} every few minutes.${ms.last_check ? ` Last check ${fmtTime(ms.last_check)}: ${ms.last_result || '…'}.` : ''}${lastErr}`;
+  $('#mail-check').hidden = !ms.configured;
+  $('#mail-review').hidden = !ms.review_webhook || !pending.length;
+  const opts = { address: ms.address };
+  $('#mail-pending').replaceChildren(...(pending.length ? pending.map((m) => emailCard(m, opts)) : [el('p', { class: 'empty', text: 'Nothing waiting.' })]));
+  const auto = recent.filter((m) => m.review !== 'pending');
+  $('#mail-recent').replaceChildren(...(auto.length ? auto.map((m) => emailCard(m, opts)) : [el('p', { class: 'empty', text: 'No application email yet.' })]));
 }
 
 // ---------- Settings ----------
@@ -265,6 +449,14 @@ async function openDetail(id) {
   $('#d-notes').value = j.notes || '';
   $('#d-saved').textContent = '';
   renderCompany(j.company_info);
+  const sl = $('#d-study');
+  sl.hidden = !STUDY_STATUSES.includes(j.status);
+  sl.href = studyHref(j.company);
+  api(`/api/emails?job_id=${encodeURIComponent(j.id)}&limit=20`).then((list) => {
+    if (state.current?.id !== j.id) return;
+    $('#d-emails-box').hidden = !list.length;
+    $('#d-emails').replaceChildren(...list.map((m) => emailCard(m, { inJob: true })));
+  }).catch(() => { $('#d-emails-box').hidden = true; });
   $('#d-desc').textContent = j.description || 'No description saved yet.';
   $('#detail details').open = false;
   if (!d.open) d.showModal();
@@ -328,10 +520,12 @@ async function saveDetail(extra = {}) {
 
 // ---------- Routing ----------
 function route(silent) {
-  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
+  const [first, ...rest] = location.hash.slice(1).split('/');
+  const view = VIEWS.includes(first) ? first : 'today';
+  const arg = rest.join('/');
   VIEWS.forEach((v) => { $(`#view-${v}`).hidden = v !== view; });
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
-  const load = { today: loadToday, found: () => loadFound(), pipeline: loadPipeline, settings: loadSettings }[view];
+  const load = { today: loadToday, found: () => loadFound(), pipeline: loadPipeline, study: () => loadStudy(arg), inbox: loadInbox, settings: loadSettings }[view];
   load().catch((e) => { if (!silent) toast(e.message); });
 }
 
@@ -346,6 +540,7 @@ document.querySelectorAll('#d-actions [data-set]').forEach((b) => b.addEventList
   $('#d-status').value = b.dataset.set; saveDetail();
 }));
 $('#prep-now').addEventListener('click', prepareNow);
+$('#d-study').addEventListener('click', () => $('#detail').close());
 $('#push-on').addEventListener('click', pushOn);
 $('#push-off').addEventListener('click', pushOff);
 $('#push-test').addEventListener('click', async () => {
@@ -355,6 +550,16 @@ $('#scan-now').addEventListener('click', async (e) => {
   e.target.disabled = true; $('#scan-result').textContent = 'Scanning…';
   try { const r = await api('/api/scan-now', { method: 'POST' }); $('#scan-result').textContent = r.result; loadSettings(); }
   catch (err) { $('#scan-result').textContent = err.message; }
+  e.target.disabled = false;
+});
+$('#mail-check').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try { const r = await api('/api/mail/check-now', { method: 'POST' }); toast(r.result); await loadInbox(); } catch (err) { toast(err.message); }
+  e.target.disabled = false;
+});
+$('#mail-review').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try { const r = await api('/api/mail/review-now', { method: 'POST' }); toast(`Claude is reading ${r.pending} email${r.pending === 1 ? '' : 's'}`); } catch (err) { toast(err.message); }
   e.target.disabled = false;
 });
 window.addEventListener('hashchange', () => route());
