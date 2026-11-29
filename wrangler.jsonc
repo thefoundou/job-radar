@@ -31,8 +31,8 @@
   "vars": {
     // Cloudflare Access (Zero Trust) — see README. Both must be set in production;
     // without them every request is refused unless DEV_ALLOW_UNAUTH is "true" (.dev.vars only).
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "dawn-wildflower-c278.cloudflareaccess.com",
+    "ACCESS_AUD": "1fbf4e1bd36682d7a6a3d3845b4ee5d8515d6abf0cc96fec39f77842987c52bb",
     // Web push: public key from `npm run vapid`; the private key is a secret (VAPID_PRIVATE_JWK).
     "VAPID_PUBLIC_KEY": "BL4XppuLzKBJ6JfS5-ShwsvYJmdb7qVKr272eqtemNWFDEkPvaNbhZi39U2VEI9nIv_nmK3apTwydJ5uN9k-DaU",
     // Contact URL sent to push services. Your app's URL works.
