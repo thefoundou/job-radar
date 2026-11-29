@@ -23,7 +23,7 @@
       "binding": "DB",
       "database_name": "job-radar",
       // Replace with the id printed by `npx wrangler d1 create job-radar` (see README).
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "f45a7d70-5286-446c-8efb-3f69de8abaab",
       "migrations_dir": "migrations"
     }
   ],
@@ -34,9 +34,9 @@
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": "",
     // Web push: public key from `npm run vapid`; the private key is a secret (VAPID_PRIVATE_JWK).
-    "VAPID_PUBLIC_KEY": "",
+    "VAPID_PUBLIC_KEY": "BL4XppuLzKBJ6JfS5-ShwsvYJmdb7qVKr272eqtemNWFDEkPvaNbhZi39U2VEI9nIv_nmK3apTwydJ5uN9k-DaU",
     // Contact URL sent to push services. Your app's URL works.
-    "VAPID_SUBJECT": "",
+    "VAPID_SUBJECT": "https://job-radar.ryanfoundoulis.workers.dev",
     // Local hour (0-23) and IANA timezone for the daily notification.
     "NOTIFY_HOUR": "7",
     "TIMEZONE": "America/Los_Angeles"
