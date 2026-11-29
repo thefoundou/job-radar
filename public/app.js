@@ -3,7 +3,7 @@
 
 const $ = (s, el = document) => el.querySelector(s);
 const STATUS_LABEL = {
-  new: 'To review', flagged: 'Flagged', skipped: 'Skipped', ready_to_submit: 'Ready to submit', applied: 'Applied',
+  new: 'To review', flagged: 'Flagged', skipped: 'Skipped', needs_input: 'Needs your input', ready_to_submit: 'Ready to submit', applied: 'Applied',
   recruiter_screen: 'Recruiter screen', technical: 'Technical', onsite: 'Onsite', offer: 'Offer',
   rejected: 'Rejected', withdrawn: 'Withdrawn', ghosted: 'No reply',
 };
@@ -60,6 +60,7 @@ function jobCard(j, { quick = false } = {}) {
     el('span', { class: `score ${scoreClass(j.score)}`, text: String(j.score), 'aria-label': `Fit score ${j.score}` }),
     el('span', { class: 'title', text: j.title }),
     el('span', { class: 'meta', text: [j.location, payText(j), j.closed ? 'Posting closed' : `Found ${fmtDay(j.first_seen)}`].filter(Boolean).join(' · ') }),
+    j.status === 'needs_input' && j.next_step ? el('span', { class: 'meta todo', text: j.next_step }) : null,
     el('span', { class: 'why' },
       j.status !== 'new' ? el('span', { class: `chip status st-${j.status}`, text: STATUS_LABEL[j.status] || j.status }) : null,
       (j.score_reasons || [])
@@ -175,11 +176,13 @@ async function loadFound(append = false) {
 
 // ---------- Pipeline ----------
 async function loadPipeline() {
-  const [ready, active, closed] = await Promise.all([
+  const [needs, ready, active, closed] = await Promise.all([
+    api('/api/jobs?status=needs_input&open=all&limit=100'),
     api('/api/jobs?status=ready_to_submit&open=all&limit=100'),
     api('/api/jobs?status=active&open=all&sort=recent&limit=100'),
     api('/api/jobs?status=rejected,withdrawn,ghosted&open=all&sort=recent&limit=100'),
   ]);
+  fillList($('#needs-list'), needs.jobs, 'None. Jobs that ask for written answers or ban AI help land here for you to finish.');
   fillList($('#ready-list'), ready.jobs, 'Nothing waiting. Flag jobs on Found and Claude prepares them.');
   fillList($('#active-list'), active.jobs, 'No applications in progress yet.');
   fillList($('#closed-list'), closed.jobs, 'None.');

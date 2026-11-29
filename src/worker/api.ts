@@ -4,7 +4,7 @@ import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
 import { prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 
-export const STATUSES = ['new', 'flagged', 'skipped', 'ready_to_submit', 'applied', 'recruiter_screen', 'technical',
+export const STATUSES = ['new', 'flagged', 'skipped', 'needs_input', 'ready_to_submit', 'applied', 'recruiter_screen', 'technical',
   'onsite', 'offer', 'rejected', 'withdrawn', 'ghosted'] as const;
 const ACTIVE = ['applied', 'recruiter_screen', 'technical', 'onsite', 'offer'];
 
@@ -29,6 +29,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
          SUM(status = 'new' AND closed = 0) AS unreviewed,
          SUM(status = 'flagged') AS flagged,
          SUM(status = 'ready_to_submit') AS ready,
+         SUM(status = 'needs_input') AS needs_input,
          SUM(status IN ('applied','recruiter_screen','technical','onsite','offer')) AS active,
          SUM(status IN ('recruiter_screen','technical','onsite')) AS interviewing,
          SUM(status = 'offer') AS offers,

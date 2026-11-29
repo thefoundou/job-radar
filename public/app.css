@@ -71,6 +71,8 @@ button.stat { cursor: pointer; }
 .job .why { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
 .job .quick { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 4px; }
 .job.closed { opacity: 0.6; }
+.job .meta.todo { color: var(--ink); font-weight: 600; }
+.chip.st-needs_input { background: color-mix(in srgb, var(--warn) 25%, var(--chip)); }
 .score { font: 700 14px/1 var(--mono); padding: 5px 8px; border-radius: 999px; background: var(--chip); font-variant-numeric: tabular-nums; align-self: start; }
 .score.s-high { background: var(--signal); color: var(--signal-ink); }
 .score.s-mid { background: color-mix(in srgb, var(--signal) 22%, var(--chip)); }
