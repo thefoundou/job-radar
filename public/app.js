@@ -365,9 +365,9 @@ async function loadInbox() {
   const [pending, recent] = await Promise.all([api('/api/emails?review=pending&limit=50'), api('/api/emails?limit=40')]);
   const lastErr = ms.last_error ? ` Last error: ${ms.last_error.replace(/^\S+ /, '')}` : '';
   $('#mail-status').textContent = !ms.configured
-    ? 'Not connected yet. Run npm run gmail:auth in the job-radar folder to connect the application inbox (see README).'
-    : `Reading ${ms.address || 'the application inbox'} every few minutes.${ms.last_check ? ` Last check ${fmtTime(ms.last_check)}: ${ms.last_result || '…'}.` : ''}${lastErr}`;
-  $('#mail-check').hidden = !ms.configured;
+    ? 'Not connected yet. Install the inbox Apps Script in the application Gmail (see README, Application inbox).'
+    : `${ms.source === 'script' ? 'The inbox script sends' : 'Reading'} ${ms.address || 'the application inbox'} every few minutes.${ms.last_check ? ` Last check ${fmtTime(ms.last_check)}: ${ms.last_result || '…'}.` : ''}${lastErr}`;
+  $('#mail-check').hidden = ms.source !== 'api';
   $('#mail-review').hidden = !ms.review_webhook || !pending.length;
   const opts = { address: ms.address };
   $('#mail-pending').replaceChildren(...(pending.length ? pending.map((m) => emailCard(m, opts)) : [el('p', { class: 'empty', text: 'Nothing waiting.' })]));

@@ -4,7 +4,7 @@ import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
 import { checkJobForm, parseForm, prepQueue, prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 import { companyInfo, companyPatch, upsertCompany } from './companies';
-import { checkMail, mailStatus, maybeRequestMailReview } from './mail';
+import { checkMail, ingestMail, mailStatus, maybeRequestMailReview } from './mail';
 import { dueCompanies, requestResearch, saveStudy, setItemDone, studyDetail, studyList } from './study';
 
 export const STATUSES = ['new', 'flagged', 'skipped', 'needs_input', 'ready_to_submit', 'applied', 'recruiter_screen', 'technical',
@@ -217,6 +217,14 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
       return json(parseEmail(await env.DB.prepare('SELECT * FROM emails WHERE id = ?').bind(id).first()));
     }
     return bad('method not allowed', 405);
+  }
+  if (path === '/api/mail/ingest' && m === 'POST') {
+    let body: unknown;
+    try { body = await req.json(); } catch { return bad('invalid JSON'); }
+    let out;
+    try { out = await ingestMail(env, body); } catch (e) { return bad((e as Error).message); }
+    await maybeRequestMailReview(env).catch(() => null);   // no-op unless pending, webhook set, out of cooldown
+    return json(out);
   }
   if (path === '/api/mail/check-now' && m === 'POST') return json({ result: await checkMail(env), mail: await mailStatus(env) });
   if (path === '/api/mail/review-now' && m === 'POST') {

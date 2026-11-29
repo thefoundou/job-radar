@@ -17,7 +17,7 @@ jobs I flag. This repo is Phase 1 of moving the mechanical parts out of Claude.
 | `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. $200K, stack keywords, role focus, years asked, startup. |
 | `src/worker/api.ts` | JSON API for the app (`/api/summary`, `/api/jobs`, `PATCH /api/jobs/:id`, push subscribe/test, `/api/scan-now`). |
 | `src/worker/companies.ts` | Company profiles on each posting: LinkedIn page, NYC office address with a map pin (OpenStreetMap embed; addresses geocoded once through Nominatim and cached in `geocache`), saved contacts, and LinkedIn people searches by title. `GET/PATCH /api/companies/:name`; the Claude prep routine fills gaps when a job is flagged. |
-| `src/worker/mail.ts`, `src/worker/gmail.ts`, `src/shared/mail-rules.ts` | The application inbox. Every 5 minutes one cron tick reads new Gmail messages (5 per run) instead of scanning a board, classifies them with phrase rules, matches them to an application and acts. See **Application inbox** below. |
+| `src/worker/mail.ts`, `src/worker/gmail.ts`, `src/shared/mail-rules.ts` | The application inbox. An Apps Script in the Gmail account POSTs new mail to `/api/mail/ingest` every 5 minutes (or, in Gmail API mode, a cron tick reads it); phrase rules classify it, match it to an application and act. See **Application inbox** below. |
 | `src/worker/access.ts` | Verifies the Cloudflare Access JWT on every request. With Access not configured the app refuses all requests. |
 | `src/worker/push.ts` | Payload-less Web Push (VAPID). The service worker fetches `/api/digest` to build the notification text. |
 | `public/` | The phone app: Today, Found, Pipeline, Study, Inbox, Settings. Installable to the iPhone Home Screen. |
@@ -84,8 +84,8 @@ the routine the top flagged jobs with description, form and company profile in o
 
 ## Application inbox (Gmail)
 
-Applications use a dedicated Gmail address (`MAIL_ADDRESS`, rfoundoulis@gmail.com). The Worker reads
-it through the Gmail API with plain rules. No LLM runs here.
+Applications use a dedicated Gmail address (`MAIL_ADDRESS`, rfoundoulis@gmail.com). An Apps Script in
+that account hands new mail to the Worker, which acts on it with plain rules. No LLM runs here.
 
 | Email | What the Worker does |
 |---|---|
@@ -102,21 +102,31 @@ Statuses only move forward, and only high-confidence emails matched to exactly o
 Every processed message gets the Gmail label `Radar-Processed`. The app's **Inbox** tab lists what
 was done and what needs a look; each job's sheet lists its emails.
 
-**One-time setup** (about 10 minutes):
-1. [Google Cloud console](https://console.cloud.google.com/) → new project "Job Radar" → APIs & Services →
-   Library → enable **Gmail API**.
-2. OAuth consent screen → External → app name "Job Radar", your email as support/developer contact →
-   add yourself (the application Gmail) as a test user → then **Publish app** (status *In production*).
-   Unpublished "Testing" apps get refresh tokens that expire after 7 days. Google will warn the app is
-   unverified when you sign in; that's expected for a personal app.
-3. Credentials → Create credentials → OAuth client ID → **Desktop app** → Download JSON.
-4. `npm run gmail:auth -- ~/Downloads/client_secret_….json`, sign in as the application Gmail and allow
-   access. The script stores `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` as Worker
-   secrets without printing them.
-5. `npm run db:migrate:remote` (adds the `emails` table) and `npm run deploy`.
+**One-time setup: Apps Script (recommended, about 10 minutes).** A small Google Apps Script
+([apps-script/inbox.gs](apps-script/inbox.gs)) runs inside the application Gmail every 5 minutes and
+POSTs new inbox mail to `/api/mail/ingest`. The Worker classifies and acts, then answers which
+messages are junk, and the script labels and archives them. It needs no Google Cloud project, no
+OAuth app review and no public pages, and it doesn't expire.
+1. Cloudflare Zero Trust → Access → Service credentials → **Create service token** "Job Radar inbox
+   script" (non-expiring). Copy the Client ID and Secret. Add the token to the Job Radar Access
+   application with a policy whose action is **Service Auth** (the same policy Claude's token uses).
+2. `npm run db:migrate:remote` and `npm run deploy` (adds the `emails` table and the ingest endpoint).
+3. Signed in to the application Gmail, open [script.google.com](https://script.google.com) → New
+   project "Job Radar inbox" → paste `apps-script/inbox.gs` over the sample code → Save.
+4. Project Settings (gear) → Script properties → add `CF_ACCESS_CLIENT_ID` and
+   `CF_ACCESS_CLIENT_SECRET` from step 1.
+5. Editor → choose `setup` → Run → Review permissions → pick the application Gmail → Advanced →
+   Go to Job Radar inbox (unsafe) → Allow. It creates the labels and the 5-minute trigger and runs
+   once. Check the Inbox tab: it should say "The inbox script sends rfoundoulis@gmail.com…".
 
-Scope is `gmail.modify`: read, label, archive and trash. The Worker never sends mail and can't
-permanently delete anything.
+The script reads up to 8 unprocessed threads per run (newest 3 messages each), skips your own
+replies, labels every handled thread `Radar-Processed`, and archives a thread as junk only when all
+of its messages were junk. Runs and errors show under Executions in the script editor.
+
+**Alternative: Gmail API (`npm run gmail:auth`).** The Worker can also read Gmail itself with an
+OAuth refresh token (`GMAIL_CLIENT_ID` / `_SECRET` / `_REFRESH_TOKEN`, scope `gmail.modify`). Google
+now requires a public home page, a privacy policy and a verified domain before such an app can leave
+"Testing", and Testing tokens expire after 7 days, so the Apps Script is simpler.
 
 **Claude review (optional).** Pending emails can be read by a Claude cloud routine ("Job Radar mail
 review"). Set `MAIL_REVIEW_WEBHOOK_URL` (and `MAIL_REVIEW_WEBHOOK_TOKEN` if the trigger shows one) as
@@ -126,7 +136,9 @@ never in quiet hours. The Inbox tab also has an **Ask Claude to read these** but
 (`PATCH /api/emails/:id {"review":"done","review_note":"…"}`).
 
 API: `GET /api/emails` (`?review=pending|done|none`, `?job_id=`, `?kind=`, `?junk=1`, `?body=1`, `?limit=`),
-`GET|PATCH /api/emails/:id` (`review`, `review_note`, `kind`, `job_id`), `POST /api/mail/check-now`,
+`GET|PATCH /api/emails/:id` (`review`, `review_note`, `kind`, `job_id`), `POST /api/mail/ingest`
+(the script: `{messages:[{id, threadId, receivedAt, from, subject, body, listUnsubscribe, promotions}]}`,
+up to 25, answers `{results:[{id, junk}], junk_action, summary}`), `POST /api/mail/check-now` (Gmail API mode),
 `POST /api/mail/review-now`. `/api/summary` includes `mail` status.
 
 ## Study plans (interview prep)

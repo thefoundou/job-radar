@@ -9,7 +9,7 @@
 import { classify, matchJob, planActions, type CandidateJob, type MailKind } from '../shared/mail-rules';
 import { inQuietHours } from './alerts';
 import { localNow, type Env } from './env';
-import { accessToken, Gmail, mailConfigured, parseMessage } from './gmail';
+import { accessToken, Gmail, mailConfigured, parseMessage, type ParsedMail } from './gmail';
 import { pushAll, setPushMessage } from './push';
 
 const PROCESSED = 'Radar-Processed';
@@ -36,8 +36,10 @@ export async function mailDue(env: Env, now = new Date()): Promise<boolean> {
 
 export async function mailStatus(env: Env) {
   const pending = await env.DB.prepare(`SELECT COUNT(*) AS n FROM emails WHERE review = 'pending'`).first<{ n: number }>();
+  const source = mailConfigured(env) ? 'api' : await getState(env, 'mail_source');
   return {
-    configured: mailConfigured(env),
+    configured: !!source,
+    source,
     address: env.MAIL_ADDRESS || null,
     last_check: await getState(env, 'mail_last_check'),
     last_result: await getState(env, 'mail_last_result'),
@@ -60,87 +62,104 @@ async function labelIds(env: Env, gm: Gmail): Promise<{ processed: string; junk:
 const KIND_LABEL: Record<MailKind, string> = { rejection: 'rejection', received: 'application received', interview: 'interview request',
   assessment: 'assessment', offer: 'offer', next_steps: 'recruiter email', verification: 'verification code', junk: 'junk', other: 'email' };
 
+export interface MailResult { id: string; junk: boolean }
+
+/**
+ * Classifies, matches and acts on a batch of parsed messages (from the Gmail API or the inbox
+ * Apps Script). Already-seen ids are skipped. Returns, per message, whether it's junk so the
+ * caller can label / archive it in Gmail.
+ */
+export async function processMails(env: Env, mails: ParsedMail[], now = new Date()): Promise<{ results: MailResult[]; summary: string }> {
+  const iso = now.toISOString();
+  const ids = mails.map((m) => m.id);
+  const known = new Set(ids.length ? (await env.DB.prepare(`SELECT id FROM emails WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids)
+    .all<{ id: string }>()).results.map((r) => r.id) : []);
+  const jobs = (await env.DB.prepare(
+    `SELECT id, company, title, status FROM jobs WHERE status NOT IN ('new', 'skipped')`,
+  ).all<CandidateJob>()).results;
+
+  const results: MailResult[] = [];
+  const counts: Record<string, number> = {};
+  const alerts: string[] = [];
+  const trash = (env.MAIL_JUNK_ACTION || 'archive') === 'trash';
+
+  for (const mail of mails) {
+    if (known.has(mail.id)) { results.push({ id: mail.id, junk: false }); continue; }
+    const c = classify(mail);
+    const match = matchJob(mail, jobs);
+    const job = match.jobId ? jobs.find((j) => j.id === match.jobId) ?? null : null;
+    const plan = planActions(c, match, job);
+    const actions: string[] = [];
+    const stmts: D1PreparedStatement[] = [];
+
+    if (job && (plan.status || plan.nextStep)) {
+      const day = localNow(env, now).day;
+      const note = `[${day}] Email (${KIND_LABEL[c.kind]}): ${mail.subject.slice(0, 140)}`;
+      stmts.push(env.DB.prepare(
+        `UPDATE jobs SET status = COALESCE(?1, status),
+           applied_on = CASE WHEN ?1 = 'applied' THEN COALESCE(applied_on, ?2) ELSE applied_on END,
+           next_step = CASE WHEN ?1 = 'rejected' THEN '' ELSE COALESCE(?3, next_step) END,
+           notes = CASE WHEN notes = '' THEN ?4 ELSE notes || char(10) || ?4 END,
+           updated_at = ?5
+         WHERE id = ?6`,
+      ).bind(plan.status, day, plan.nextStep, note, iso, job.id));
+      if (plan.status) { actions.push(`status ${job.status} → ${plan.status}`); job.status = plan.status; }
+      if (plan.nextStep) actions.push('next step set');
+    }
+    if (plan.junk) actions.push(trash ? 'moved to trash' : 'archived as junk');
+    if (plan.notify) {
+      actions.push('notified');
+      alerts.push(`${match.company || mail.fromName || mail.fromAddr}: ${KIND_LABEL[c.kind]}`);
+    }
+    if (plan.review === 'pending') actions.push('queued for review');
+
+    stmts.push(env.DB.prepare(
+      `INSERT INTO emails (id, thread_id, received_at, from_addr, from_name, subject, snippet, body, kind, confidence, signals, links,
+         company, job_id, action, review, review_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+    ).bind(mail.id, mail.threadId, mail.receivedAt, mail.fromAddr.slice(0, 200), mail.fromName.slice(0, 200), mail.subject.slice(0, 300),
+      mail.snippet, plan.junk ? '' : mail.body, c.kind, c.confidence, JSON.stringify(c.signals.slice(0, 6)), JSON.stringify(c.links),
+      match.company, job?.id ?? null, actions.join('; '), plan.review, plan.reviewReason.slice(0, 300), iso));
+    await env.DB.batch(stmts);
+    counts[c.kind] = (counts[c.kind] || 0) + 1;
+    results.push({ id: mail.id, junk: plan.junk });
+  }
+
+  if (alerts.length) await queueMailAlerts(env, alerts);
+  const summary = !mails.length ? 'no new mail'
+    : `mail: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ') || `${mails.length} already seen`}`;
+  await setState(env, 'mail_last_check', iso);
+  await setState(env, 'mail_last_result', summary);
+  await env.DB.prepare(`DELETE FROM state WHERE key = 'mail_last_error'`).run();
+  // Bodies of settled emails aren't needed after a while.
+  await env.DB.prepare(`UPDATE emails SET body = '' WHERE review <> 'pending' AND body <> '' AND received_at < ?`)
+    .bind(new Date(now.getTime() - KEEP_BODY_DAYS * 86400_000).toISOString()).run();
+  return { results, summary };
+}
+
+/** Gmail API mode (npm run gmail:auth): the cron reads the inbox itself. */
 export async function checkMail(env: Env, now = new Date()): Promise<string> {
   const iso = now.toISOString();
+  if (!mailConfigured(env)) {
+    return (await getState(env, 'mail_source')) === 'script'
+      ? 'The inbox script sends new mail every 5 minutes; nothing to do here.' : 'Mail is not connected.';
+  }
   await setState(env, 'mail_last_check', iso);
   try {
     const gm = new Gmail(await accessToken(env));
     const labels = await labelIds(env, gm);
     const ids = await gm.list(`in:inbox -label:${PROCESSED} newer_than:30d`, PER_RUN);
-    if (!ids.length) {
-      await setState(env, 'mail_last_result', 'no new mail');
-      await env.DB.prepare(`DELETE FROM state WHERE key = 'mail_last_error'`).run();
-      return 'mail: none new';
-    }
-
-    const known = new Set((await env.DB.prepare(`SELECT id FROM emails WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ id: string }>())
-      .results.map((r) => r.id));
-    const jobs = (await env.DB.prepare(
-      `SELECT id, company, title, status FROM jobs WHERE status NOT IN ('new', 'skipped')`,
-    ).all<CandidateJob>()).results;
-
-    const done: string[] = [];
-    const junk: string[] = [];
-    const counts: Record<string, number> = {};
-    const alerts: string[] = [];
+    const mails: ParsedMail[] = [];
+    for (const id of ids) mails.push(parseMessage(await gm.get(id)));
+    const { results, summary } = await processMails(env, mails, now);
     const trash = (env.MAIL_JUNK_ACTION || 'archive') === 'trash';
-
-    for (const id of ids) {
-      if (known.has(id)) { done.push(id); continue; }
-      const mail = parseMessage(await gm.get(id));
-      const c = classify(mail);
-      const match = matchJob(mail, jobs);
-      const job = match.jobId ? jobs.find((j) => j.id === match.jobId) ?? null : null;
-      const plan = planActions(c, match, job);
-      const actions: string[] = [];
-      const stmts: D1PreparedStatement[] = [];
-
-      if (job && (plan.status || plan.nextStep)) {
-        const day = localNow(env, now).day;
-        const note = `[${day}] Email (${KIND_LABEL[c.kind]}): ${mail.subject.slice(0, 140)}`;
-        stmts.push(env.DB.prepare(
-          `UPDATE jobs SET status = COALESCE(?1, status),
-             applied_on = CASE WHEN ?1 = 'applied' THEN COALESCE(applied_on, ?2) ELSE applied_on END,
-             next_step = CASE WHEN ?1 = 'rejected' THEN '' ELSE COALESCE(?3, next_step) END,
-             notes = CASE WHEN notes = '' THEN ?4 ELSE notes || char(10) || ?4 END,
-             updated_at = ?5
-           WHERE id = ?6`,
-        ).bind(plan.status, day, plan.nextStep, note, iso, job.id));
-        if (plan.status) { actions.push(`status ${job.status} → ${plan.status}`); job.status = plan.status; }
-        if (plan.nextStep) actions.push('next step set');
-      }
-      if (plan.junk) { junk.push(id); actions.push(trash ? 'moved to trash' : 'archived as junk'); }
-      if (plan.notify) {
-        actions.push('notified');
-        alerts.push(`${match.company || mail.fromName || mail.fromAddr}: ${KIND_LABEL[c.kind]}`);
-      }
-      if (plan.review === 'pending') actions.push('queued for review');
-
-      stmts.push(env.DB.prepare(
-        `INSERT INTO emails (id, thread_id, received_at, from_addr, from_name, subject, snippet, body, kind, confidence, signals, links,
-           company, job_id, action, review, review_reason, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-      ).bind(mail.id, mail.threadId, mail.receivedAt, mail.fromAddr.slice(0, 200), mail.fromName.slice(0, 200), mail.subject.slice(0, 300),
-        mail.snippet, plan.junk ? '' : mail.body, c.kind, c.confidence, JSON.stringify(c.signals.slice(0, 6)), JSON.stringify(c.links),
-        match.company, job?.id ?? null, actions.join('; '), plan.review, plan.reviewReason.slice(0, 300), iso));
-      await env.DB.batch(stmts);
-      counts[c.kind] = (counts[c.kind] || 0) + 1;
-      if (!plan.junk) done.push(id);
-    }
-
+    const done = results.filter((r) => !r.junk).map((r) => r.id);
+    const junk = results.filter((r) => r.junk).map((r) => r.id);
     if (done.length) await gm.batchModify(done, [labels.processed]);
     if (junk.length) {
       if (trash) { await gm.batchModify(junk, [labels.processed, labels.junk]); for (const id of junk) await gm.trash(id); }
       else await gm.batchModify(junk, [labels.processed, labels.junk], ['INBOX', 'UNREAD']);
     }
-    if (alerts.length) await queueMailAlerts(env, alerts);
-
-    const summary = `mail: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ') || `${done.length} already seen`}`;
-    await setState(env, 'mail_last_result', summary);
-    await env.DB.prepare(`DELETE FROM state WHERE key = 'mail_last_error'`).run();
-    // Bodies of settled emails aren't needed after a while.
-    await env.DB.prepare(`UPDATE emails SET body = '' WHERE review <> 'pending' AND body <> '' AND received_at < ?`)
-      .bind(new Date(now.getTime() - KEEP_BODY_DAYS * 86400_000).toISOString()).run();
     return summary;
   } catch (e) {
     const msg = String((e as Error).message ?? e).slice(0, 300);
@@ -148,6 +167,37 @@ export async function checkMail(env: Env, now = new Date()): Promise<string> {
     if (/invalid_grant|labels/.test(msg)) await env.DB.prepare(`DELETE FROM state WHERE key = 'mail_label_ids'`).run();
     return `mail failed: ${msg}`;
   }
+}
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v : '').slice(0, max);
+
+/**
+ * Apps Script mode: POST /api/mail/ingest {messages:[{id, threadId, receivedAt, from, subject, body,
+ * listUnsubscribe, promotions}]} → {results:[{id, junk}], junk_action, summary}. The script then labels
+ * every message Radar-Processed and archives or trashes the junk ones.
+ */
+export async function ingestMail(env: Env, payload: unknown, now = new Date()) {
+  const list = (payload as any)?.messages;
+  if (!Array.isArray(list) || list.length > 25) throw new Error('messages must be an array of up to 25');
+  const mails: ParsedMail[] = list.map((m: any) => {
+    const id = str(m?.id, 64);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('each message needs a Gmail id');
+    const from = str(m.from, 300);
+    const received = new Date(str(m.receivedAt, 40));
+    const body = str(m.body, 8000).replace(/\r/g, '');
+    return {
+      id, threadId: str(m.threadId, 64) || id,
+      receivedAt: Number.isNaN(received.getTime()) ? now.toISOString() : received.toISOString(),
+      fromAddr: (from.match(/<([^>]+)>/)?.[1] || from).trim().toLowerCase(),
+      fromName: from.includes('<') ? from.slice(0, from.indexOf('<')).replace(/"/g, '').trim() : '',
+      subject: str(m.subject, 300), snippet: body.replace(/\s+/g, ' ').slice(0, 300), body,
+      listUnsubscribe: !!m.listUnsubscribe,
+      labels: ['INBOX', ...(m.promotions ? ['CATEGORY_PROMOTIONS'] : [])],
+    };
+  });
+  await setState(env, 'mail_source', 'script');
+  const { results, summary } = await processMails(env, mails, now);
+  return { results, junk_action: env.MAIL_JUNK_ACTION || 'archive', summary };
 }
 
 async function queueMailAlerts(env: Env, lines: string[]): Promise<void> {
