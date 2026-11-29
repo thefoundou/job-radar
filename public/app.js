@@ -249,12 +249,12 @@ async function openDetail(id) {
   state.current = j;
   $('#d-company').textContent = j.company;
   $('#d-title').textContent = j.title;
-  $('#d-meta').replaceChildren(
+  $('#d-meta').replaceChildren(el('div', { style: 'display:contents' },
     el('span', { text: j.location || 'Location not listed' }),
     el('span', { text: payText(j) }),
     el('span', { text: `Fit score ${j.score} · found ${fmtDay(j.first_seen)}${j.closed ? ' · posting closed' : ''}${j.applied_on ? ` · applied ${fmtDay(j.applied_on)}` : ''}` }),
     j.resume_file ? el('span', { text: `Resume: ${j.resume_file}` }) : null,
-    j.cover_letter_file ? el('span', { text: `Cover letter: ${j.cover_letter_file}` }) : null);
+    j.cover_letter_file ? el('span', { text: `Cover letter: ${j.cover_letter_file}` }) : null));
   $('#d-reasons').replaceChildren(...(j.score_reasons || []).map((r) => el('span', { class: 'chip', text: r })));
   const link = $('#d-link'); const u = safeUrl(j.url);
   link.hidden = !u; if (u) link.href = u;
@@ -264,10 +264,53 @@ async function openDetail(id) {
   $('#d-next').value = j.next_step || '';
   $('#d-notes').value = j.notes || '';
   $('#d-saved').textContent = '';
+  renderCompany(j.company_info);
   $('#d-desc').textContent = j.description || 'No description saved yet.';
   $('#detail details').open = false;
   if (!d.open) d.showModal();
 }
+const extLink = (href, text, cls = 'btn sm') => el('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', text });
+const linkedinSearch = (q) => `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(q)}`;
+
+function renderCompany(c) {
+  const box = $('#d-company-info');
+  box.hidden = !c;
+  if (!c) return;
+  const li = safeUrl(c.linkedin_url);
+  $('#d-co-links').replaceChildren(...[
+    li ? extLink(li, 'LinkedIn page') : extLink(linkedinSearch(c.name), 'Find on LinkedIn'),
+    safeUrl(c.website) ? extLink(c.website, 'Website') : null].filter(Boolean));
+
+  const office = $('#d-office');
+  const p = c.pin;
+  if (!p) {
+    office.replaceChildren(el('p', { class: 'muted small', text: 'Office location not on file yet.' }));
+  } else {
+    const d = p.precise ? 0.006 : 0.06; // zoom: street level for an office, city level otherwise
+    const bbox = [p.lng - d * 1.4, p.lat - d, p.lng + d * 1.4, p.lat + d].map((n) => n.toFixed(5)).join(',');
+    const ll = `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+    const q = encodeURIComponent(p.precise ? `${c.name}, ${p.label}` : p.label);
+    office.replaceChildren(el('div', { class: 'office' },
+      el('p', { class: 'addr', text: p.precise ? p.label : `${p.label} (city only)` }),
+      !p.precise ? el('p', { class: 'muted small', text: 'The NYC office address isn’t on file yet, so the pin marks the city. Claude adds it when you flag a job here.' }) : null,
+      c.office_note ? el('p', { class: 'muted small', text: c.office_note }) : null,
+      el('iframe', { class: 'map', title: `Map of ${c.name} office`, referrerpolicy: 'no-referrer',
+        src: `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${ll}` }),
+      el('div', { class: 'actions' },
+        extLink(`https://maps.apple.com/?q=${q}&ll=${ll}`, 'Apple Maps'),
+        extLink(`https://www.google.com/maps/search/?api=1&query=${q}`, 'Google Maps'))));
+  }
+
+  const people = (c.contacts || []).filter((x) => safeUrl(x.url));
+  $('#d-people').replaceChildren(...(people.length
+    ? people.map((x) => el('a', { class: 'person', href: x.url, target: '_blank', rel: 'noopener noreferrer' },
+      el('b', { text: x.name }),
+      el('span', { text: [x.title, x.location].filter(Boolean).join(' · ') }),
+      x.note ? el('span', { text: x.note }) : null))
+    : [el('p', { class: 'muted small', text: 'No one saved yet. When you flag a job, Claude looks up a few senior and lead engineers who list this company as their current employer.' })]));
+  $('#d-people-search').replaceChildren(...(c.people_searches || []).filter((s) => safeUrl(s.url)).map((s) => extLink(s.url, s.label)));
+}
+
 async function saveDetail(extra = {}) {
   const j = state.current; if (!j) return;
   const body = {

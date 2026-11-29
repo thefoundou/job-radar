@@ -125,6 +125,15 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .d-meta { color: var(--muted); font-size: 14px; display: flex; flex-direction: column; gap: 2px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .field select { width: 100%; }
+.company { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 12px 0; }
+.company h3 { margin: 4px 0 0; font: 650 13px/1.2 var(--font); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.office { display: flex; flex-direction: column; gap: 6px; }
+.office .addr { margin: 0; font-weight: 600; }
+.map { width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 12px; background: var(--chip); display: block; }
+.people { display: flex; flex-direction: column; gap: 6px; }
+.person { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: inherit; text-decoration: none; }
+.person b { font-weight: 650; }
+.person span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .desc summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .desc-text { white-space: pre-wrap; font-size: 14px; line-height: 1.5; max-height: 50dvh; overflow: auto; padding-top: 6px; }
 

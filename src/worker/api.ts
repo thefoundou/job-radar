@@ -3,6 +3,7 @@ import { notePrepReady } from './alerts';
 import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
 import { prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
+import { companyInfo, companyPatch, upsertCompany } from './companies';
 
 export const STATUSES = ['new', 'flagged', 'skipped', 'needs_input', 'ready_to_submit', 'applied', 'recruiter_screen', 'technical',
   'onsite', 'offer', 'rejected', 'withdrawn', 'ghosted'] as const;
@@ -80,8 +81,9 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   if (jobMatch) {
     const id = decodeURIComponent(jobMatch[1]);
     if (m === 'GET') {
-      const r = await env.DB.prepare(`SELECT ${LIST_COLS}, description FROM jobs WHERE id = ?`).bind(id).first();
-      return r ? json(parseRow(r)) : bad('not found', 404);
+      const r = await env.DB.prepare(`SELECT ${LIST_COLS}, description FROM jobs WHERE id = ?`).bind(id).first<any>();
+      if (!r) return bad('not found', 404);
+      return json({ ...parseRow(r), company_info: await companyInfo(env, r.company, r.location) });
     }
     if (m === 'PATCH') {
       let body: any;
@@ -116,6 +118,26 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
       if (before && before.status !== 'ready_to_submit') await notePrepReady(env, id);
       const r = await env.DB.prepare(`SELECT ${LIST_COLS} FROM jobs WHERE id = ?`).bind(id).first();
       return json(parseRow(r));
+    }
+    return bad('method not allowed', 405);
+  }
+
+  // Company profiles (LinkedIn page, NYC office, contacts). Names are URL-encoded ("Cockroach%20Labs").
+  if (path === '/api/companies' && m === 'GET') {
+    const rs = await env.DB.prepare('SELECT * FROM companies ORDER BY name').all<any>();
+    return json(rs.results.map((c) => ({ ...c, contacts: JSON.parse(c.contacts || '[]') })));
+  }
+  const coMatch = path.match(/^\/api\/companies\/([^/]+)$/);
+  if (coMatch) {
+    let name: string;
+    try { name = decodeURIComponent(coMatch[1]); } catch { return bad('bad company name'); }
+    if (!name || name.length > 100) return bad('bad company name');
+    if (m === 'GET') return json(await companyInfo(env, name, url.searchParams.get('location') || ''));
+    if (m === 'PATCH') {
+      let cols: Record<string, unknown>;
+      try { cols = companyPatch(await req.json()); } catch (e) { return bad(e instanceof SyntaxError ? 'invalid JSON' : (e as Error).message); }
+      await upsertCompany(env, name, cols);
+      return json(await companyInfo(env, name, ''));
     }
     return bad('method not allowed', 405);
   }
