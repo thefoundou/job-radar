@@ -4,6 +4,8 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2025-11-01",
   "observability": { "enabled": true },
+  // Keep variables added in the dashboard (e.g. PREP_WEBHOOK_URL) when deploying.
+  "keep_vars": true,
 
   // The phone app (public/) is served by the Worker after the login check.
   "assets": {
@@ -33,8 +35,7 @@
     // without them every request is refused unless DEV_ALLOW_UNAUTH is "true" (.dev.vars only).
     "ACCESS_TEAM_DOMAIN": "dawn-wildflower-c278.cloudflareaccess.com",
     "ACCESS_AUD": "1fbf4e1bd36682d7a6a3d3845b4ee5d8515d6abf0cc96fec39f77842987c52bb",
-    // Web push: public key from `npm run vapid`; the private key is a secret (VAPID_PRIVATE_JWK).
-    "VAPID_PUBLIC_KEY": "BL4XppuLzKBJ6JfS5-ShwsvYJmdb7qVKr272eqtemNWFDEkPvaNbhZi39U2VEI9nIv_nmK3apTwydJ5uN9k-DaU",
+    // Web push: VAPID_PUBLIC_KEY and VAPID_PRIVATE_JWK are Worker secrets (`npm run vapid`).
     // Contact URL sent to push services. Your app's URL works.
     "VAPID_SUBJECT": "https://job-radar.ryanfoundoulis.workers.dev",
     // Local hour (0-23) and IANA timezone for the daily notification.

@@ -3,7 +3,7 @@ export interface Env {
   ASSETS: Fetcher;
   ACCESS_TEAM_DOMAIN: string;   // e.g. "yourteam" or "yourteam.cloudflareaccess.com"
   ACCESS_AUD: string;           // Access application AUD tag
-  VAPID_PUBLIC_KEY: string;     // base64url, uncompressed P-256 point
+  VAPID_PUBLIC_KEY?: string;    // secret: base64url, uncompressed P-256 point
   VAPID_PRIVATE_JWK?: string;   // secret: JSON JWK with d, x, y
   VAPID_SUBJECT: string;        // mailto: or https: contact for push services
   NOTIFY_HOUR: string;          // local hour 0-23
