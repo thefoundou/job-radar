@@ -12,7 +12,7 @@ jobs I flag. This repo is Phase 1 of moving the mechanical parts out of Claude.
 
 | Piece | What it does |
 |---|---|
-| `src/worker/scan.ts` | Cron every 5 min. In the 4 hours before `NOTIFY_HOUR` it scans one due board per tick (keeps each run small enough for the Workers free plan); otherwise it backfills Greenhouse descriptions. At `NOTIFY_HOUR` it sends the daily push. |
+| `src/worker/scan.ts` | Cron every minute. Each tick scans the one board most overdue for its hourly rescan (one board per tick keeps each run inside the Workers free plan's CPU limit), so all 43 boards are rescanned about hourly; spare ticks backfill Greenhouse descriptions. Unchanged postings aren't rewritten. At `NOTIFY_HOUR` it sends the daily push. |
 | `src/shared/boards.ts` | Fetches and normalizes the three board APIs. |
 | `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. $200K, stack keywords, role focus, years asked, startup. |
 | `src/worker/api.ts` | JSON API for the app (`/api/summary`, `/api/jobs`, `PATCH /api/jobs/:id`, push subscribe/test, `/api/scan-now`). |
@@ -52,7 +52,7 @@ npx wrangler login
 
 `wrangler.jsonc` → `vars`:
 - `NOTIFY_HOUR` (default `7`) and `TIMEZONE` (default `America/Los_Angeles`): when the daily push goes
-  out. Scanning happens in the 4 hours before it.
+  out. Boards are rescanned around the clock, about once an hour each.
 - Add or remove companies by editing the `boards` table, e.g.
   `npx wrangler d1 execute job-radar --remote --command "INSERT INTO boards (slug, ats, company, startup) VALUES ('stripe', 'greenhouse', 'Stripe', 0)"`.
 
@@ -70,12 +70,12 @@ cp .dev.vars.example .dev.vars      # DEV_ALLOW_UNAUTH=true for local only
 npm run db:migrate:local
 npm run import:local                # optional: load ../Job Application data
 npm run dev                         # http://127.0.0.1:8787
-curl "http://127.0.0.1:8787/__scheduled?cron=*/5+*+*+*+*"   # run one cron tick
+curl "http://127.0.0.1:8787/__scheduled?cron=*+*+*+*+*"   # run one cron tick
 npm test && npm run typecheck
 ```
 
 ## Costs
 
-Everything fits the Cloudflare free tier: ~288 cron ticks/day, a few hundred D1 rows written per
+Everything fits the Cloudflare free tier: 1,440 cron ticks/day (limit 100,000 requests), postings rewritten only when they change, a few hundred D1 rows written per
 day, Access for one user, and Web Push (free). If boards grow large enough to hit the free plan's
 CPU limit per invocation, the $5/month Workers Paid plan removes that limit without code changes.

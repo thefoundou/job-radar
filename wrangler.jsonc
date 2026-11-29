@@ -13,10 +13,10 @@
     "not_found_handling": "single-page-application"
   },
 
-  // Every 5 minutes the Worker scans the one job board that was scanned longest ago
-  // (if it hasn't been scanned in the last 20 hours), so the 43 boards spread across
-  // the morning and each invocation stays small enough for the Workers free plan.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Every minute the Worker scans the one board most overdue for its hourly scan (one board
+  // per invocation keeps it inside the Workers free plan's CPU limit); with 43 boards every
+  // board is rescanned about once an hour. Spare ticks backfill job descriptions.
+  "triggers": { "crons": ["* * * * *"] },
 
   "d1_databases": [
     {

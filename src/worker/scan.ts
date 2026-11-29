@@ -1,17 +1,20 @@
-// Scheduled work: scan one due board, backfill descriptions, send the daily notification.
+// Scheduled work (cron every minute): scan the one board most overdue for its hourly scan,
+// otherwise backfill descriptions; send the daily notification at NOTIFY_HOUR.
+// One board per tick keeps each invocation small for the Workers free plan; 60 ticks an
+// hour comfortably covers 43 boards, so every board is rescanned about once an hour.
 import { boardUrl, fetchJSON, normalize, normalizeGreenhouseDetail, prefixFor, type Ats, type Posting } from '../shared/boards';
 import { isRelevant, scoreJob } from '../shared/score';
 import { localNow, type Env } from './env';
 import { sendDailyNotification } from './push';
 
-const RESCAN_AFTER_HOURS = 12;
-const SCAN_WINDOW_HOURS = 4;   // boards are scanned in the 4 hours before NOTIFY_HOUR
+const RESCAN_AFTER_MINUTES = 55;
 const BACKFILL_PER_TICK = 8;
+const KEEP_SCAN_LOG_DAYS = 30;
 
 interface BoardRow { slug: string; ats: Ats; company: string; startup: number }
 
 export async function nextDueBoard(env: Env, now = new Date()): Promise<BoardRow | null> {
-  const cutoff = new Date(now.getTime() - RESCAN_AFTER_HOURS * 3600_000).toISOString();
+  const cutoff = new Date(now.getTime() - RESCAN_AFTER_MINUTES * 60_000).toISOString();
   return env.DB.prepare(
     `SELECT slug, ats, company, startup FROM boards
      WHERE enabled = 1 AND (last_scanned_at IS NULL OR last_scanned_at < ?)
@@ -22,17 +25,19 @@ export async function nextDueBoard(env: Env, now = new Date()): Promise<BoardRow
 export async function tick(env: Env, now = new Date()): Promise<string> {
   const { day, hour } = localNow(env, now);
   const notifyHour = parseInt(env.NOTIFY_HOUR || '7', 10);
-  const hoursBefore = (notifyHour - hour + 24) % 24; // 1..4 inside the window
-  const inWindow = hoursBefore >= 1 && hoursBefore <= SCAN_WINDOW_HOURS;
 
-  const board = inWindow ? await nextDueBoard(env, now) : null;
+  const board = await nextDueBoard(env, now);
   let did: string;
   if (board) did = await scanBoard(env, board, day, now);
   else did = `backfilled ${await backfillDescriptions(env, now)} descriptions`;
 
   if (hour === notifyHour) {
     const sent = await sendDailyNotification(env, day);
-    if (sent) did += `; ${sent}`;
+    if (sent) {
+      did += `; ${sent}`;
+      const cutoff = new Date(now.getTime() - KEEP_SCAN_LOG_DAYS * 86400_000).toISOString();
+      await env.DB.prepare('DELETE FROM scans WHERE ran_at < ?').bind(cutoff).run();
+    }
   }
   return did;
 }
@@ -67,19 +72,24 @@ export async function scanBoard(env: Env, b: BoardRow, day: string, now = new Da
     if (existing.has(p.id)) {
       // Rescore when the board gives a description (Ashby/Lever); Greenhouse rows keep theirs
       // and are rescored by backfillDescriptions.
+      // The WHERE clauses skip rows where nothing changed, so hourly rescans write each
+      // posting about once a day (D1 counts only rows actually written).
       if (p.description) {
         const { score, reasons } = scoreJob({ title: p.title, location: p.location, description: p.description,
           compMin: p.compMin, compMax: p.compMax, startup: !!b.startup });
         stmts.push(env.DB.prepare(
-          `UPDATE jobs SET title = ?, location = ?, url = ?, last_seen = ?, closed = 0,
-             comp_text = CASE WHEN ? <> '' THEN ? ELSE comp_text END,
-             comp_min = COALESCE(?, comp_min), comp_max = COALESCE(?, comp_max),
-             description = ?, score = ?, score_reasons = ?
-           WHERE id = ?`,
-        ).bind(p.title, p.location, p.url, day, p.compText, p.compText, p.compMin, p.compMax, p.description, score, JSON.stringify(reasons), p.id));
+          `UPDATE jobs SET title = ?1, location = ?2, url = ?3, last_seen = ?4, closed = 0,
+             comp_text = CASE WHEN ?5 <> '' THEN ?5 ELSE comp_text END,
+             comp_min = COALESCE(?6, comp_min), comp_max = COALESCE(?7, comp_max),
+             description = ?8, score = ?9, score_reasons = ?10
+           WHERE id = ?11 AND (last_seen <> ?4 OR closed = 1 OR title <> ?1 OR location <> ?2 OR url <> ?3
+             OR description <> ?8 OR score <> ?9)`,
+        ).bind(p.title, p.location, p.url, day, p.compText, p.compMin, p.compMax, p.description, score, JSON.stringify(reasons), p.id));
       } else {
-        stmts.push(env.DB.prepare(`UPDATE jobs SET title = ?, location = ?, url = ?, last_seen = ?, closed = 0 WHERE id = ?`)
-          .bind(p.title, p.location, p.url, day, p.id));
+        stmts.push(env.DB.prepare(
+          `UPDATE jobs SET title = ?1, location = ?2, url = ?3, last_seen = ?4, closed = 0
+           WHERE id = ?5 AND (last_seen <> ?4 OR closed = 1 OR title <> ?1 OR location <> ?2 OR url <> ?3)`,
+        ).bind(p.title, p.location, p.url, day, p.id));
       }
     } else {
       fresh++;
