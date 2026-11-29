@@ -1,5 +1,6 @@
 import { localNow, type Env } from './env';
 import { digest, pushAll } from './push';
+import { prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 
 export const STATUSES = ['new', 'flagged', 'skipped', 'ready_to_submit', 'applied', 'recruiter_screen', 'technical',
@@ -40,7 +41,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     const boards = await env.DB.prepare(
       `SELECT COUNT(*) AS total, SUM(last_error IS NOT NULL) AS failing FROM boards WHERE enabled = 1`,
     ).first();
-    return json({ day, counts, scans: scans.results, boards });
+    return json({ day, counts, scans: scans.results, boards, prep: await prepStatus(env) });
   }
 
   if (path === '/api/digest' && m === 'GET') return json(await digest(env));
@@ -123,6 +124,11 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     const board = await nextDueBoard(env);
     const msg = board ? await scanBoard(env, board, localNow(env).day) : `backfilled ${await backfillDescriptions(env)} descriptions`;
     return json({ result: msg });
+  }
+
+  if (path === '/api/prepare-now' && m === 'POST') {
+    const r = await requestPrep(env);
+    return json(r.body, r.status);
   }
 
   if (path === '/api/push/key' && m === 'GET') return json({ key: env.VAPID_PUBLIC_KEY || null });

@@ -9,6 +9,8 @@ export interface Env {
   NOTIFY_HOUR: string;          // local hour 0-23
   TIMEZONE: string;             // IANA zone
   DEV_ALLOW_UNAUTH?: string;    // "true" only in .dev.vars for local testing
+  PREP_WEBHOOK_URL?: string;    // secret: the Claude routine's webhook URL ("Job Radar prep")
+  PREP_WEBHOOK_TOKEN?: string;  // secret: bearer token shown with that webhook, if any
 }
 
 /** YYYY-MM-DD and hour in the configured time zone. */

@@ -56,6 +56,15 @@ npx wrangler login
 - Add or remove companies by editing the `boards` table, e.g.
   `npx wrangler d1 execute job-radar --remote --command "INSERT INTO boards (slug, ats, company, startup) VALUES ('stripe', 'greenhouse', 'Stripe', 0)"`.
 
+## Prepare now (Claude cloud routine)
+
+The **Prepare now** button (Today → Flagged) calls the webhook of the Claude cloud routine
+"Job Radar prep", which prepares flagged jobs in the private `thefoundou/job-application` repo and
+marks them `ready_to_submit` here. Set two Worker secrets (dashboard → job-radar → Settings →
+Variables and Secrets, type *Secret*): `PREP_WEBHOOK_URL` and, if the webhook shows one,
+`PREP_WEBHOOK_TOKEN` (sent as `Authorization: Bearer …`). Requests are limited to one per 10 minutes.
+The button is hidden until `PREP_WEBHOOK_URL` is set.
+
 ## Using it from Claude (Phase 2)
 
 Create an Access **service token** (Zero Trust → Access → Service Auth) and add it to the Access

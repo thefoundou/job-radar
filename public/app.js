@@ -125,6 +125,30 @@ async function loadToday() {
   ]);
   fillList($('#today-list'), today.jobs, 'Nothing new yet today.', { quick: true });
   fillList($('#flagged-list'), flagged.jobs, 'Tap Prepare on a job to flag it. Claude prepares flagged jobs on its next run.');
+  renderPrep(s.prep, flagged.total);
+}
+
+function renderPrep(prep, flaggedCount) {
+  const btn = $('#prep-now');
+  const status = $('#prep-status');
+  btn.hidden = !prep?.configured || !flaggedCount;
+  btn.textContent = `Prepare now (${flaggedCount})`;
+  const last = prep?.last_requested_at ? new Date(prep.last_requested_at) : null;
+  status.textContent = !prep?.configured ? 'Claude prepares flagged jobs every morning at 6.'
+    : last && Date.now() - last.getTime() < 2 * 3600_000
+      ? `Claude was asked at ${last.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}. Prepared jobs move to Pipeline → Ready to submit, usually within 10–20 minutes.`
+      : flaggedCount ? 'Claude prepares these at 6 AM, or now if you tap Prepare now.' : '';
+}
+
+async function prepareNow(e) {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/prepare-now', { method: 'POST' });
+    toast(`Claude is preparing ${r.flagged} job${r.flagged === 1 ? '' : 's'}`);
+    renderPrep({ configured: true, last_requested_at: r.requested_at }, r.flagged);
+  } catch (err) { toast(err.message); }
+  btn.disabled = false;
 }
 
 // ---------- Found ----------
@@ -275,6 +299,7 @@ $('#d-save').addEventListener('click', () => saveDetail());
 document.querySelectorAll('#d-actions [data-set]').forEach((b) => b.addEventListener('click', () => {
   $('#d-status').value = b.dataset.set; saveDetail();
 }));
+$('#prep-now').addEventListener('click', prepareNow);
 $('#push-on').addEventListener('click', pushOn);
 $('#push-off').addEventListener('click', pushOff);
 $('#push-test').addEventListener('click', async () => {
