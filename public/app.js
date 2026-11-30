@@ -112,10 +112,10 @@ async function refreshSummary() {
   $('#stats').replaceChildren(
     stat(c.unreviewed, 'To review', 'found', 'new'),
     stat(c.flagged, 'Flagged', 'found', 'flagged'),
-    stat(c.ready, 'Ready to submit', 'pipeline', undefined, true),
-    stat(c.active, 'Applied', 'pipeline'),
-    stat(c.interviewing, 'Interviewing', 'pipeline'),
-    stat(c.offers, 'Offers', 'pipeline'));
+    stat(c.ready, 'Ready to submit', 'pipeline/ready', undefined, true),
+    stat(c.active, 'Applied', 'pipeline/applied'),
+    stat(c.interviewing, 'Interviewing', 'pipeline/interviewing'),
+    stat(c.offers, 'Offers', 'pipeline/offers'));
   const badge = $('#inbox-badge');
   const pendingMail = s.mail?.pending_review || 0;
   badge.hidden = !pendingMail; badge.textContent = String(pendingMail);
@@ -183,17 +183,58 @@ async function loadFound(append = false) {
 }
 
 // ---------- Pipeline ----------
-async function loadPipeline() {
-  const [needs, ready, active, closed] = await Promise.all([
-    api('/api/jobs?status=needs_input&open=all&limit=100'),
-    api('/api/jobs?status=ready_to_submit&open=all&limit=100'),
-    api('/api/jobs?status=active&open=all&sort=recent&limit=100'),
-    api('/api/jobs?status=rejected,withdrawn,ghosted&open=all&sort=recent&limit=100'),
-  ]);
-  fillList($('#needs-list'), needs.jobs, 'None. Jobs that ask for written answers or ban AI help land here for you to finish.');
-  fillList($('#ready-list'), ready.jobs, 'Nothing waiting. Flag jobs on Found and Claude prepares them.');
-  fillList($('#active-list'), active.jobs, 'No applications in progress yet.');
-  fillList($('#closed-list'), closed.jobs, 'None.');
+const PIPE_TABS = [
+  { key: 'needs', label: 'Needs input', query: 'status=needs_input',
+    note: 'These ask for written answers or say no AI help. Claude prepared the resume only; you write the answers and submit.',
+    empty: 'None. Jobs that ask for written answers or ban AI help land here for you to finish.' },
+  { key: 'ready', label: 'Ready', query: 'status=ready_to_submit', note: 'Prepared by Claude and waiting for you to submit.',
+    empty: 'Nothing waiting. Flag jobs on Found and Claude prepares them.' },
+  { key: 'applied', label: 'Applied', query: 'status=applied&sort=recent', note: 'Submitted, no reply yet.', empty: 'No submitted applications waiting on a reply.' },
+  { key: 'interviewing', label: 'Interviewing', query: 'status=recruiter_screen,technical,onsite&sort=recent',
+    note: 'Recruiter screens, technical rounds and onsites.', empty: 'No interviews in progress yet.' },
+  { key: 'offers', label: 'Offers', query: 'status=offer&sort=recent', note: '', empty: 'No offers yet.' },
+  { key: 'closed', label: 'Closed', query: 'status=rejected,withdrawn,ghosted&sort=recent', note: 'Rejected, withdrawn, or no reply.', empty: 'None.' },
+];
+const PIPE_KEY = 'jr.pipeTab';
+const pipe = { data: {}, tab: null };
+const validPipeTab = (k) => PIPE_TABS.some((t) => t.key === k);
+
+async function loadPipeline(arg) {
+  const results = await Promise.all(PIPE_TABS.map((t) => api(`/api/jobs?${t.query}&open=all&limit=100`)));
+  PIPE_TABS.forEach((t, i) => { pipe.data[t.key] = results[i]; });
+  let saved = null;
+  try { saved = localStorage.getItem(PIPE_KEY); } catch { /* storage unavailable */ }
+  // A link (#pipeline/ready) wins; then the tab in use; then the last one used; then the first stage with jobs in it.
+  const tab = validPipeTab(arg) ? arg : validPipeTab(pipe.tab) ? pipe.tab : validPipeTab(saved) ? saved
+    : (PIPE_TABS.find((t) => pipe.data[t.key].total) || PIPE_TABS[1]).key;
+  showPipeTab(tab);
+}
+
+function showPipeTab(key, focus = false) {
+  pipe.tab = key;
+  try { localStorage.setItem(PIPE_KEY, key); } catch { /* storage unavailable */ }
+  $('#ptabs').replaceChildren(...PIPE_TABS.map((t, i) => {
+    const on = t.key === key;
+    const n = pipe.data[t.key]?.total ?? 0;
+    return el('button', { type: 'button', role: 'tab', id: `ptab-${t.key}`, 'aria-selected': String(on), 'aria-controls': 'pipe-panel',
+      tabindex: on ? '0' : '-1', class: n && (t.key === 'needs' || t.key === 'ready') ? 'attn' : undefined,
+      onclick: () => showPipeTab(t.key),
+      onkeydown: (e) => {
+        const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: PIPE_TABS.length - 1 }[e.key];
+        if (j === undefined) return;
+        e.preventDefault();
+        showPipeTab(PIPE_TABS[(j + PIPE_TABS.length) % PIPE_TABS.length].key, true);
+      } },
+    el('span', { text: t.label }), el('span', { class: 'n', text: String(n), 'aria-label': `${n} jobs` }));
+  }));
+  const tabEl = $(`#ptab-${key}`);
+  tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (focus) tabEl.focus();
+  const t = PIPE_TABS.find((x) => x.key === key);
+  $('#pipe-panel').setAttribute('aria-labelledby', `ptab-${key}`);
+  $('#pipe-note').textContent = t.note;
+  fillList($('#pipe-list'), pipe.data[key]?.jobs || [], t.empty);
+  if (location.hash !== `#pipeline/${key}`) history.replaceState(null, '', `#pipeline/${key}`);
 }
 
 // ---------- Study ----------
@@ -528,7 +569,7 @@ function route(silent) {
   const arg = rest.join('/');
   VIEWS.forEach((v) => { $(`#view-${v}`).hidden = v !== view; });
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
-  const load = { today: loadToday, found: () => loadFound(), pipeline: loadPipeline, study: () => loadStudy(arg), inbox: loadInbox, settings: loadSettings }[view];
+  const load = { today: loadToday, found: () => loadFound(), pipeline: () => loadPipeline(arg), study: () => loadStudy(arg), inbox: loadInbox, settings: loadSettings }[view];
   load().catch((e) => { if (!silent) toast(e.message); });
 }
 

@@ -68,15 +68,11 @@
 
     <section id="view-pipeline" class="view" hidden aria-labelledby="h-pipe">
       <h1 id="h-pipe" class="sr-only">Pipeline</h1>
-      <h2>Needs your input</h2>
-      <p class="muted small">These ask for written answers or say no AI help. Claude prepared the resume only; you write the answers and submit.</p>
-      <div class="list" id="needs-list"></div>
-      <h2>Ready to submit</h2>
-      <div class="list" id="ready-list"></div>
-      <h2>Applied and in progress</h2>
-      <div class="list" id="active-list"></div>
-      <h2>Closed out</h2>
-      <div class="list" id="closed-list"></div>
+      <div class="ptabs" id="ptabs" role="tablist" aria-label="Pipeline stage"></div>
+      <div id="pipe-panel" role="tabpanel">
+        <p class="muted small" id="pipe-note"></p>
+        <div class="list" id="pipe-list"></div>
+      </div>
     </section>
 
     <section id="view-study" class="view" hidden aria-labelledby="h-study">

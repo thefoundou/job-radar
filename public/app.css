@@ -94,6 +94,17 @@ button.stat { cursor: pointer; }
 .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--chip); border-radius: 10px; padding: 3px; gap: 3px; }
 .seg button { appearance: none; border: 0; background: transparent; color: var(--ink); font: 600 14px/1 var(--font); padding: 8px 4px; border-radius: 8px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--panel); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+/* Pipeline stage tabs: one scrollable strip so all six fit on a phone. */
+.ptabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px; scroll-padding: 0 16px; }
+.ptabs::-webkit-scrollbar { display: none; }
+.ptabs button { appearance: none; flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 8px 12px; font: 600 14px/1 var(--font); cursor: pointer; white-space: nowrap; }
+.ptabs button .n { font: 700 12px/1 var(--mono); font-variant-numeric: tabular-nums; background: var(--chip); border-radius: 999px; padding: 3px 6px; color: var(--muted); }
+.ptabs button.attn .n { background: color-mix(in srgb, var(--signal) 22%, var(--chip)); color: var(--ink); }
+.ptabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.ptabs button[aria-selected="true"] .n { background: color-mix(in srgb, var(--bg) 22%, transparent); color: inherit; }
+.ptabs button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+#pipe-note:empty { display: none; }
+#pipe-panel { display: flex; flex-direction: column; gap: 10px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
 input, select, textarea { font: 16px/1.3 var(--font); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; min-width: 0; width: 100%; }
 select { width: auto; }
