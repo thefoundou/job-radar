@@ -126,3 +126,13 @@ describe('analysis', () => {
     expect(analysis.notes.some((n) => n.startsWith('Description not fetched'))).toBe(true);
   });
 });
+
+describe('full-stack', () => {
+  it('scores full-stack titles the same as an unlabeled role', () => {
+    const j = { location: 'New York, NY', description: '', compMin: null, compMax: null, startup: false };
+    const fs = scoreJob({ ...j, title: 'Senior Full-Stack Engineer' });
+    const plain = scoreJob({ ...j, title: 'Senior Software Engineer' });
+    expect(fs.score).toBe(plain.score);
+    expect(fs.analysis.cons).not.toContain('Full-stack');
+  });
+});

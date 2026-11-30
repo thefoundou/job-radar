@@ -69,7 +69,7 @@ export interface ScoreInput {
 }
 
 /** Bump when the rules below change: the cron re-analyzes rows stored under an older version. */
-export const ANALYSIS_VERSION = 1;
+export const ANALYSIS_VERSION = 2;
 export const BASE_SCORE = 35;
 
 export type FactorKey = 'level' | 'location' | 'pay' | 'stack' | 'focus' | 'type' | 'experience' | 'company';
@@ -157,7 +157,7 @@ export function scoreJob(j: ScoreInput): { score: number; reasons: string[]; ana
   else set('focus', 0, 'No backend / platform focus in the title', null);
 
   if (/\b(front[- ]?end|frontend|ui engineer)\b/i.test(t)) set('type', -15, 'Frontend role');
-  else if (/\bfull[- ]?stack\b/i.test(t)) set('type', -3, 'Full-stack');
+  else if (/\bfull[- ]?stack\b/i.test(t)) set('type', 0, 'Full-stack (no penalty)', 'Full-stack');
   else set('type', 0, 'Not frontend or full-stack', null);
 
   const yrs = yearsRequired(j.description);
