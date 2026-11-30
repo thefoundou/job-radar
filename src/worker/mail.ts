@@ -88,7 +88,7 @@ export async function processMails(env: Env, mails: ParsedMail[], now = new Date
     const c = classify(mail);
     const match = matchJob(mail, jobs);
     const job = match.jobId ? jobs.find((j) => j.id === match.jobId) ?? null : null;
-    const plan = planActions(c, match, job);
+    const plan = planActions(c, match, job, match.company ? jobs.filter((j) => j.company === match.company) : []);
     const actions: string[] = [];
     const stmts: D1PreparedStatement[] = [];
 
@@ -112,6 +112,7 @@ export async function processMails(env: Env, mails: ParsedMail[], now = new Date
       alerts.push(`${match.company || mail.fromName || mail.fromAddr}: ${KIND_LABEL[c.kind]}`);
     }
     if (plan.review === 'pending') actions.push('queued for review');
+    else if (!job && c.kind === 'received' && match.company) actions.push(`confirmation; every ${match.company} application already applied`);
 
     stmts.push(env.DB.prepare(
       `INSERT INTO emails (id, thread_id, received_at, from_addr, from_name, subject, snippet, body, kind, confidence, signals, links,

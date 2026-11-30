@@ -109,6 +109,12 @@ describe('planActions', () => {
     const m2 = mail({ fromAddr: 'jobalerts-noreply@linkedin.com', subject: 'Stripe is hiring', listUnsubscribe: true });
     expect(planActions(classify(m2), matchJob(m2, JOBS), null).junk).toBe(false);
   });
+  it('settles a role-less confirmation when every application there is already applied', () => {
+    const m = mail({ fromName: 'Perplexity', body: 'Thanks for applying! We have received your application.' });
+    const at = JOBS.filter((j) => j.company === 'Perplexity');
+    expect(planActions(classify(m), matchJob(m, JOBS), null, at)).toMatchObject({ status: null, review: 'none' });
+    expect(planActions(classify(m), matchJob(m, JOBS), null, [...at, { ...at[0], id: 'x', status: 'ready_to_submit' }]).review).toBe('pending');
+  });
   it('ignores personal mail and codes', () => {
     const m = mail({ fromAddr: 'friend@gmail.com', subject: 'dinner?' });
     expect(planActions(classify(m), matchJob(m, JOBS), null)).toMatchObject({ review: 'none', notify: false, junk: false });

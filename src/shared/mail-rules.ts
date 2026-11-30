@@ -221,7 +221,8 @@ export interface Plan {
 }
 
 /** Decides the Worker's actions. Only high-confidence emails tied to exactly one job change it. */
-export function planActions(c: Classification, match: Match, job: CandidateJob | null): Plan {
+/** `atCompany`: every tracked job at the matched company (lets a role-less confirmation settle itself). */
+export function planActions(c: Classification, match: Match, job: CandidateJob | null, atCompany: CandidateJob[] = []): Plan {
   const plan: Plan = { status: null, nextStep: null, notify: false, junk: false, review: 'none', reviewReason: '' };
   const pending = (why: string) => { if (plan.review === 'none') { plan.review = 'pending'; plan.reviewReason = why; } };
 
@@ -229,6 +230,8 @@ export function planActions(c: Classification, match: Match, job: CandidateJob |
   if (c.kind === 'verification') return plan;
   if (!match.company && !c.ats && (c.kind === 'other' || c.kind === 'next_steps')) return plan;
   if (!match.company && c.kind === 'received') return plan;   // confirmations for jobs not tracked here
+  // A confirmation that doesn't name the role, when every application there is already past "not applied": nothing to do.
+  if (!job && c.kind === 'received' && atCompany.length && atCompany.every((j) => RANK[j.status] !== 0)) return plan;
 
   if (job && c.confidence === 'high') {
     if (c.kind === 'rejection' && job.status === 'offer') pending('rejection-looking email for a job at the offer stage');
