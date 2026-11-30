@@ -15,13 +15,20 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const bad = (msg: string, status = 400) => json({ error: msg }, status);
 
-const LIST_COLS = `id, company, title, location, url, comp_text, comp_min, comp_max, first_seen, last_seen, closed,
-  score, score_reasons, status, notes, next_step, applied_on, interview_at, resume_file, cover_letter_file, updated_at`;
+// Statuses that mean an application went in. Companies often cap how many you can send in a
+// window, so the app can hide (not delete) other postings at companies with one of these.
+export const SUBMITTED = ['applied', 'recruiter_screen', 'technical', 'onsite', 'offer', 'rejected', 'withdrawn', 'ghosted'];
+const SUBMITTED_SQL = SUBMITTED.map((x) => `'${x}'`).join(',');
+
+const LIST_COLS = `id, company, title, location, url, comp_text, comp_min, comp_max, posted_at, first_seen, last_seen, closed,
+  score, score_reasons, analysis, status, notes, next_step, applied_on, interview_at, resume_file, cover_letter_file, updated_at,
+  (SELECT COUNT(*) FROM jobs a WHERE a.company = jobs.company AND a.id <> jobs.id AND a.status IN (${SUBMITTED_SQL})) AS applied_here,
+  (SELECT MAX(a.applied_on) FROM jobs a WHERE a.company = jobs.company AND a.id <> jobs.id AND a.status IN (${SUBMITTED_SQL})) AS applied_here_last`;
 
 const EMAIL_KINDS = ['rejection', 'received', 'interview', 'assessment', 'offer', 'next_steps', 'verification', 'junk', 'other'];
 const parseEmail = (r: any) => r && ({ ...r, signals: JSON.parse(r.signals || '[]'), links: JSON.parse(r.links || '[]') });
 
-const parseRow = (r: any) => r && ({ ...r, score_reasons: JSON.parse(r.score_reasons || '[]'), closed: !!r.closed });
+const parseRow = (r: any) => r && ({ ...r, score_reasons: JSON.parse(r.score_reasons || '[]'), analysis: r.analysis ? JSON.parse(r.analysis) : null, closed: !!r.closed });
 
 export async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, '');
@@ -73,14 +80,27 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     if (Number.isFinite(minScore)) { where.push('score >= ?'); args.push(minScore); }
     const q = url.searchParams.get('q')?.trim();
     if (q) { where.push('(company LIKE ? OR title LIKE ? OR location LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
-    const sort = url.searchParams.get('sort') === 'recent' ? 'first_seen DESC, score DESC' : 'score DESC, first_seen DESC';
+    // Hide every posting at a company with a submitted application (the rows stay in the database).
+    if (url.searchParams.get('hide_applied') === '1') where.push(`company NOT IN (SELECT company FROM jobs WHERE status IN (${SUBMITTED_SQL}))`);
+    const sortKey = url.searchParams.get('sort');
+    const sort = sortKey === 'recent' ? 'first_seen DESC, score DESC'
+      : sortKey === 'pay' ? 'comp_max IS NULL, comp_max DESC, comp_min DESC, score DESC'
+      : 'score DESC, first_seen DESC';
     const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') ?? '50', 10) || 50));
     const offset = Math.max(0, parseInt(url.searchParams.get('offset') ?? '0', 10) || 0);
     const sql = `SELECT ${LIST_COLS} FROM jobs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${sort} LIMIT ? OFFSET ?`;
     const rs = await env.DB.prepare(sql).bind(...args, limit, offset).all();
     const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM jobs ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`)
       .bind(...args).first<{ n: number }>();
-    return json({ total: total?.n ?? 0, jobs: rs.results.map(parseRow) });
+    // How many postings the applied-company filter is hiding (only counted when it's on).
+    let hidden: number | undefined;
+    if (url.searchParams.get('hide_applied') === '1') {
+      const w = where.slice(0, -1);
+      const all = await env.DB.prepare(`SELECT COUNT(*) AS n FROM jobs ${w.length ? 'WHERE ' + w.join(' AND ') : ''}`)
+        .bind(...args).first<{ n: number }>();
+      hidden = (all?.n ?? 0) - (total?.n ?? 0);
+    }
+    return json({ total: total?.n ?? 0, hidden, jobs: rs.results.map(parseRow) });
   }
 
   // One call for the prep routine: top flagged jobs with description, form check, company profile.

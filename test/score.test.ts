@@ -100,3 +100,29 @@ describe('location cleanup', () => {
     expect(p.location).toBe('New York, NY / hybrid');
   });
 });
+
+describe('analysis', () => {
+  const base = { title: 'Senior Backend Engineer', location: 'New York, NY', compMin: 190000, compMax: 240000, startup: true };
+  it('breaks the score into factors that add up', () => {
+    const { score, analysis } = scoreJob({ ...base, description: 'Java and Kafka. 5+ years of experience.' });
+    expect(analysis.factors.map((f) => f.key)).toEqual(['level', 'location', 'pay', 'stack', 'focus', 'type', 'experience', 'company']);
+    expect(analysis.base + analysis.factors.reduce((a, f) => a + f.points, 0)).toBe(analysis.total);
+    expect(score).toBe(Math.min(100, analysis.total));
+  });
+  it('lists pros, cons and notes from the description', () => {
+    const { analysis } = scoreJob({ ...base, description:
+      'We use Go and Java. Competitive equity. You will join the on-call rotation. Hybrid: three days a week in the office. 6+ years of experience.' });
+    expect(analysis.pros).toEqual(expect.arrayContaining(['Senior / lead level', 'Startup', 'Equity offered']));
+    expect(analysis.cons).toEqual(expect.arrayContaining(['On-call rotation mentioned', 'Mentions Go (not on your resume)', 'Asks 6+ years (you have about 4.5)']));
+    expect(analysis.notes).toContain('Hybrid: three days a week in the office');
+  });
+  it('does not read the word "go" as the language', () => {
+    const { analysis } = scoreJob({ ...base, description: 'Ready to go further? We go fast with Java.' });
+    expect(analysis.cons.some((c) => c.includes('Go'))).toBe(false);
+  });
+  it('flags missing descriptions instead of guessing', () => {
+    const { analysis } = scoreJob({ ...base, description: '', compMin: null, compMax: null });
+    expect(analysis.cons).toContain('No pay range posted');
+    expect(analysis.notes.some((n) => n.startsWith('Description not fetched'))).toBe(true);
+  });
+});

@@ -3,7 +3,7 @@
 // One board per tick keeps each invocation small for the Workers free plan; 60 ticks an
 // hour comfortably covers 43 boards, so every board is rescanned about once an hour.
 import { boardUrl, fetchJSON, normalize, normalizeGreenhouseDetail, prefixFor, type Ats, type Posting } from '../shared/boards';
-import { isRelevant, scoreJob } from '../shared/score';
+import { ANALYSIS_VERSION, isRelevant, scoreJob } from '../shared/score';
 import { localNow, type Env } from './env';
 import { maybeSendPrepDone, maybeSendStrongAlert } from './alerts';
 import { sendDailyNotification } from './push';
@@ -13,6 +13,7 @@ import { checkFlaggedForms, maybeDailyPrep } from './prep';
 
 const RESCAN_AFTER_MINUTES = 55;
 const BACKFILL_PER_TICK = 8;
+const REANALYZE_PER_TICK = 60;
 const KEEP_SCAN_LOG_DAYS = 30;
 
 interface BoardRow { slug: string; ats: Ats; company: string; startup: number }
@@ -45,6 +46,11 @@ export async function tick(env: Env, now = new Date()): Promise<string> {
       did = forms ? `checked ${forms} application forms` : `backfilled ${await backfillDescriptions(env, now)} descriptions`;
     }
   }
+
+  // Board scans take nearly every tick, so stale breakdowns are caught up a small batch at a
+  // time on every tick (a no-op query once everything is on ANALYSIS_VERSION).
+  const redone = await reanalyze(env).catch((e) => { console.error('reanalyze failed', e); return 0; });
+  if (redone) did += `; re-analyzed ${redone} postings`;
 
   const daily = await maybeDailyPrep(env, now).catch((e) => `daily prep failed: ${(e as Error).message}`);
   if (daily) did += `; ${daily}`;
@@ -102,16 +108,17 @@ export async function scanBoard(env: Env, b: BoardRow, day: string, now = new Da
       // The WHERE clauses skip rows where nothing changed, so hourly rescans write each
       // posting about once a day (D1 counts only rows actually written).
       if (p.description) {
-        const { score, reasons } = scoreJob({ title: p.title, location: p.location, description: p.description,
+        const { score, reasons, analysis } = scoreJob({ title: p.title, location: p.location, description: p.description,
           compMin: p.compMin, compMax: p.compMax, startup: !!b.startup });
         stmts.push(env.DB.prepare(
           `UPDATE jobs SET title = ?1, location = ?2, url = ?3, last_seen = ?4, closed = 0,
              comp_text = CASE WHEN ?5 <> '' THEN ?5 ELSE comp_text END,
              comp_min = COALESCE(?6, comp_min), comp_max = COALESCE(?7, comp_max),
-             description = ?8, score = ?9, score_reasons = ?10
+             description = ?8, score = ?9, score_reasons = ?10, analysis = ?12, analysis_v = ?13
            WHERE id = ?11 AND (last_seen <> ?4 OR closed = 1 OR title <> ?1 OR location <> ?2 OR url <> ?3
-             OR description <> ?8 OR score <> ?9)`,
-        ).bind(p.title, p.location, p.url, day, p.compText, p.compMin, p.compMax, p.description, score, JSON.stringify(reasons), p.id));
+             OR description <> ?8 OR score <> ?9 OR analysis_v <> ?13)`,
+        ).bind(p.title, p.location, p.url, day, p.compText, p.compMin, p.compMax, p.description, score, JSON.stringify(reasons), p.id,
+          JSON.stringify(analysis), ANALYSIS_VERSION));
       } else {
         stmts.push(env.DB.prepare(
           `UPDATE jobs SET title = ?1, location = ?2, url = ?3, last_seen = ?4, closed = 0
@@ -120,14 +127,14 @@ export async function scanBoard(env: Env, b: BoardRow, day: string, now = new Da
       }
     } else {
       fresh++;
-      const { score, reasons } = scoreJob({ title: p.title, location: p.location, description: p.description,
+      const { score, reasons, analysis } = scoreJob({ title: p.title, location: p.location, description: p.description,
         compMin: p.compMin, compMax: p.compMax, startup: !!b.startup });
       stmts.push(env.DB.prepare(
         `INSERT INTO jobs (id, company, title, location, url, comp_text, comp_min, comp_max, description, posted_at,
-           first_seen, last_seen, score, score_reasons, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           first_seen, last_seen, score, score_reasons, analysis, analysis_v, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(p.id, b.company, p.title, p.location, p.url, p.compText, p.compMin, p.compMax, p.description, p.postedAt,
-        day, day, score, JSON.stringify(reasons), iso));
+        day, day, score, JSON.stringify(reasons), JSON.stringify(analysis), ANALYSIS_VERSION, iso));
     }
   }
   // Postings that disappeared from this board are marked closed.
@@ -155,17 +162,39 @@ export async function backfillDescriptions(env: Env, now = new Date()): Promise<
       const d = normalizeGreenhouseDetail(await fetchJSON(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs/${jobId}`));
       const compMin = r.comp_min ?? d.compMin;
       const compMax = r.comp_max ?? d.compMax;
-      const { score, reasons } = scoreJob({ title: r.title, location: r.location, description: d.description,
+      const { score, reasons, analysis } = scoreJob({ title: r.title, location: r.location, description: d.description,
         compMin, compMax, startup: !!r.startup });
       await env.DB.prepare(
         `UPDATE jobs SET description = ?, comp_min = ?, comp_max = ?,
-           comp_text = CASE WHEN comp_text = '' THEN ? ELSE comp_text END, score = ?, score_reasons = ?
+           comp_text = CASE WHEN comp_text = '' THEN ? ELSE comp_text END, score = ?, score_reasons = ?, analysis = ?, analysis_v = ?
          WHERE id = ?`,
-      ).bind(d.description || '(no description)', compMin, compMax, d.compText, score, JSON.stringify(reasons), r.id).run();
+      ).bind(d.description || '(no description)', compMin, compMax, d.compText, score, JSON.stringify(reasons),
+        JSON.stringify(analysis), ANALYSIS_VERSION, r.id).run();
       n++;
     } catch {
       await env.DB.prepare(`UPDATE jobs SET description = '(description unavailable)' WHERE id = ?`).bind(r.id).run();
     }
   }
   return n;
+}
+
+/**
+ * Re-scores stored postings whose analysis predates ANALYSIS_VERSION (and fills the breakdown
+ * for rows saved before it existed). Pure CPU on stored text, batched writes; runs on spare ticks.
+ */
+export async function reanalyze(env: Env, limit = REANALYZE_PER_TICK): Promise<number> {
+  const rows = await env.DB.prepare(
+    `SELECT id, title, location, description, comp_min, comp_max,
+       COALESCE((SELECT MAX(startup) FROM boards b WHERE b.company = jobs.company), 0) AS startup
+     FROM jobs WHERE analysis_v < ? LIMIT ?`,
+  ).bind(ANALYSIS_VERSION, limit).all<{ id: string; title: string; location: string; description: string;
+    comp_min: number | null; comp_max: number | null; startup: number }>();
+  const stmts = rows.results.map((r) => {
+    const { score, reasons, analysis } = scoreJob({ title: r.title, location: r.location, description: r.description,
+      compMin: r.comp_min, compMax: r.comp_max, startup: !!r.startup });
+    return env.DB.prepare('UPDATE jobs SET score = ?, score_reasons = ?, analysis = ?, analysis_v = ? WHERE id = ?')
+      .bind(score, JSON.stringify(reasons), JSON.stringify(analysis), ANALYSIS_VERSION, r.id);
+  });
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  return stmts.length;
 }

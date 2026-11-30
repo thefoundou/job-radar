@@ -15,7 +15,20 @@ const KIND_LABEL = {
 };
 const PAGE = 30;
 
-const state = { found: { status: 'new', q: '', minScore: '70', sort: 'score', offset: 0 }, current: null };
+const FACTORS = [
+  ['level', 'Level', 'Lvl'], ['location', 'Location', 'Loc'], ['pay', 'Pay', 'Pay'], ['stack', 'Stack', 'Stack'],
+  ['focus', 'Role focus', 'Focus'], ['type', 'Role type', 'Type'], ['experience', 'Experience asked', 'Exp'], ['company', 'Company', 'Co'],
+];
+const PREFS_KEY = 'jr.found';
+function loadPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
+}
+function savePrefs() {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify({ hideApplied: state.found.hideApplied, layout: state.found.layout })); } catch { /* storage unavailable */ }
+}
+const prefs = loadPrefs();
+const state = { found: { status: 'new', q: '', minScore: '70', sort: 'score', offset: 0,
+  hideApplied: !!prefs.hideApplied, layout: prefs.layout === 'table' ? 'table' : 'cards', rows: [], tableSort: null }, current: null };
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, credentials: 'same-origin' });
@@ -68,10 +81,13 @@ function jobCard(j, { quick = false } = {}) {
     j.status === 'needs_input' && j.next_step ? el('span', { class: 'meta todo', text: j.next_step }) : null,
     el('span', { class: 'why' },
       j.status !== 'new' ? el('span', { class: `chip status st-${j.status}`, text: STATUS_LABEL[j.status] || j.status }) : null,
-      (j.score_reasons || [])
+      appliedChip(j),
+      j.analysis ? null : (j.score_reasons || [])
         .filter((r) => /^(Stack match|Pay|Whole pay|Asks|Remote US|Staff|Frontend|Startup|Mid-level)/.test(r))
         .slice(0, 3).map((r) => el('span', { class: 'chip', text: r.replace(/^Stack match: /, '') })),
       j.interview_at ? el('span', { class: 'chip', text: `Interview ${new Date(j.interview_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` }) : null),
+    j.analysis ? pcLine('pros', j.analysis.pros) : null,
+    j.analysis ? pcLine('cons', j.analysis.cons) : null,
   );
   if (quick && j.status === 'new') {
     const q = el('span', { class: 'quick' },
@@ -82,6 +98,22 @@ function jobCard(j, { quick = false } = {}) {
     card.append(q);
   }
   return card;
+}
+
+// Card lines: the first few pros / cons, shortened (the pay range is already in the meta line).
+const shortPc = (t) => t.replace(/ \(\$[^)]*\)$/, '').replace(/^Stack match: /, 'Stack: ').replace(/ \(not on your resume\)$/, '');
+function pcLine(kind, items) {
+  if (!items?.length) return null;
+  const shown = items.slice(0, 3).map(shortPc);
+  const more = items.length - shown.length;
+  return el('span', { class: `pc ${kind}`, 'aria-label': `${kind === 'pros' ? 'Pros' : 'Cons'}: ${items.join('; ')}` },
+    el('span', { class: 'pc-mark', 'aria-hidden': 'true', text: kind === 'pros' ? '+' : '−' }),
+    el('span', { text: shown.join(' · ') + (more > 0 ? ` · +${more} more` : '') }));
+}
+function appliedChip(j) {
+  if (!j.applied_here) return null;
+  return el('span', { class: 'chip applied', text: `Applied here ×${j.applied_here}${j.applied_here_last ? ` · ${fmtDay(j.applied_here_last)}` : ''}`,
+    title: `You've submitted ${j.applied_here} other application${j.applied_here === 1 ? '' : 's'} at ${j.company}` });
 }
 
 async function setStatus(id, status, card) {
@@ -129,7 +161,7 @@ async function refreshSummary() {
 async function loadToday() {
   const s = await refreshSummary();
   const [today, flagged] = await Promise.all([
-    api(`/api/jobs?since=${s.day}&sort=score&limit=15`),
+    api(`/api/jobs?since=${s.day}&sort=score&limit=15${state.found.hideApplied ? '&hide_applied=1' : ''}`),
     api('/api/jobs?status=flagged&limit=50'),
   ]);
   fillList($('#today-list'), today.jobs, 'Nothing new yet today.', { quick: true });
@@ -163,7 +195,7 @@ async function prepareNow(e) {
 // ---------- Found ----------
 function setFoundStatus(status) {
   state.found.status = status;
-  document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.status === status)));
+  document.querySelectorAll('.seg button[data-status]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.status === status)));
 }
 async function loadFound(append = false) {
   const f = state.found;
@@ -172,14 +204,81 @@ async function loadFound(append = false) {
   if (f.status) p.set('status', f.status);
   if (f.q) p.set('q', f.q);
   if (f.minScore) p.set('min_score', f.minScore);
+  if (f.hideApplied) p.set('hide_applied', '1');
   const r = await api(`/api/jobs?${p}`);
-  const list = $('#found-list');
-  const cards = r.jobs.map((j) => jobCard(j, { quick: true }));
-  if (append) list.append(...cards);
-  else fillList(list, r.jobs, 'No postings match these filters.', { quick: true });
+  f.rows = append ? f.rows.concat(r.jobs) : r.jobs;
   f.offset += r.jobs.length;
-  $('#found-count').textContent = `${r.total} posting${r.total === 1 ? '' : 's'}`;
+  const table = f.layout === 'table';
+  $('#found-list').hidden = table;
+  $('#found-table').hidden = !table;
+  if (table) renderTable();
+  else {
+    const list = $('#found-list');
+    if (append) list.append(...r.jobs.map((j) => jobCard(j, { quick: true })));
+    else fillList(list, r.jobs, 'No postings match these filters.', { quick: true });
+  }
+  $('#found-count').textContent = `${r.total} posting${r.total === 1 ? '' : 's'}${r.hidden ? ` · ${r.hidden} hidden at companies you've applied to` : ''}`;
   $('#found-more').hidden = f.offset >= r.total;
+  $('#found-more').textContent = `Show ${Math.min(PAGE, r.total - f.offset)} more`;
+}
+
+// Breakdown layout: one row per posting, one column per score factor. Sorting here reorders
+// the rows already loaded; "Show more" loads the next page in the server's order.
+const factorPts = (j, key) => j.analysis?.factors?.find((x) => x.key === key);
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+function renderTable() {
+  const f = state.found;
+  const box = $('#found-table');
+  if (!f.rows.length) { box.replaceChildren(el('p', { class: 'empty', text: 'No postings match these filters.' })); return; }
+  const cols = [
+    { key: 'score', label: 'Score', val: (j) => j.score },
+    { key: 'job', label: 'Posting', val: (j) => `${j.company} ${j.title}`.toLowerCase(), text: true },
+    ...FACTORS.map(([key, label, short]) => ({ key, label: short, title: label, val: (j) => factorPts(j, key)?.points ?? 0, factor: true })),
+    { key: 'maxpay', label: 'Top pay', val: (j) => j.comp_max || 0 },
+    { key: 'pros', label: 'Pros', val: (j) => j.analysis?.pros.length ?? 0 },
+    { key: 'cons', label: 'Cons', val: (j) => j.analysis?.cons.length ?? 0 },
+  ];
+  let rows = f.rows;
+  if (f.tableSort) {
+    const c = cols.find((x) => x.key === f.tableSort.key);
+    const dir = f.tableSort.dir;
+    rows = [...rows].sort((a, b) => {
+      const va = c.val(a); const vb = c.val(b);
+      return (c.text ? String(va).localeCompare(String(vb)) : va - vb) * dir || b.score - a.score;
+    });
+  }
+  const head = el('tr', {}, ...cols.map((c) => {
+    const on = f.tableSort?.key === c.key;
+    return el('th', { scope: 'col', class: c.key === 'job' ? 'sticky' : undefined,
+      'aria-sort': on ? (f.tableSort.dir > 0 ? 'ascending' : 'descending') : undefined },
+    el('button', { type: 'button', title: c.title ? `${c.title}: sort` : `Sort by ${c.label.toLowerCase()}`, text: c.label + (on ? (f.tableSort.dir > 0 ? ' ↑' : ' ↓') : ''),
+      onclick: () => {
+        f.tableSort = on ? { key: c.key, dir: -f.tableSort.dir } : { key: c.key, dir: c.text ? 1 : -1 };
+        renderTable();
+      } }));
+  }));
+  const body = rows.map((j) => {
+    const tr = el('tr', { tabindex: '0', class: j.closed ? 'closed' : undefined, onclick: () => openDetail(j.id),
+      onkeydown: (e) => { if (e.key === 'Enter') openDetail(j.id); } },
+    el('td', {}, el('span', { class: `score ${scoreClass(j.score)}`, text: String(j.score) })),
+    el('td', { class: 'sticky job-cell' },
+      el('b', { text: j.company }), el('span', { text: j.title }),
+      el('span', { class: 'muted', text: [j.location, j.status !== 'new' ? STATUS_LABEL[j.status] : null].filter(Boolean).join(' · ') }),
+      appliedChip(j)),
+    ...FACTORS.map(([key, label]) => {
+      const fx = factorPts(j, key);
+      const n = fx?.points ?? 0;
+      return el('td', { class: `pts ${n > 0 ? 'pos' : n < 0 ? 'neg' : 'zero'}`, title: fx ? `${label}: ${fx.detail}` : 'Not analyzed yet', text: fx ? signed(n) : '–' });
+    }),
+    el('td', { class: 'num', text: j.comp_max ? money(j.comp_max) : '–' }),
+    el('td', { class: 'pc-cell pros', title: (j.analysis?.pros || []).join('\n'), text: String(j.analysis?.pros.length ?? '–') }),
+    el('td', { class: 'pc-cell cons', title: (j.analysis?.cons || []).join('\n'), text: String(j.analysis?.cons.length ?? '–') }));
+    return tr;
+  });
+  box.replaceChildren(
+    el('table', { class: 'bd' }, el('caption', { class: 'sr-only', text: 'Score breakdown per posting. Points each factor added or took away from the base of 35.' }),
+      el('thead', {}, head), el('tbody', {}, ...body)),
+    el('p', { class: 'muted small legend', text: `Each column is the points that factor added to the base of 35. Tap a column to sort the ${f.rows.length} loaded rows; tap a row for the full breakdown.` }));
 }
 
 // ---------- Pipeline ----------
@@ -483,7 +582,7 @@ async function openDetail(id) {
     el('span', { text: `Fit score ${j.score} · found ${fmtDay(j.first_seen)}${j.closed ? ' · posting closed' : ''}${j.applied_on ? ` · applied ${fmtDay(j.applied_on)}` : ''}` }),
     j.resume_file ? el('span', { text: `Resume: ${j.resume_file}` }) : null,
     j.cover_letter_file ? el('span', { text: `Cover letter: ${j.cover_letter_file}` }) : null));
-  $('#d-reasons').replaceChildren(...(j.score_reasons || []).map((r) => el('span', { class: 'chip', text: r })));
+  renderFit(j);
   const link = $('#d-link'); const u = safeUrl(j.url);
   link.hidden = !u; if (u) link.href = u;
   const sel = $('#d-status');
@@ -505,6 +604,39 @@ async function openDetail(id) {
   $('#detail details').open = false;
   if (!d.open) d.showModal();
 }
+function renderFit(j) {
+  const a = j.analysis;
+  const note = $('#d-applied');
+  note.hidden = !j.applied_here;
+  note.textContent = j.applied_here
+    ? `You've already applied to ${j.applied_here} other role${j.applied_here === 1 ? '' : 's'} at ${j.company}${j.applied_here_last ? ` (latest ${fmtDay(j.applied_here_last)})` : ''}. Many companies only consider a few applications per period.`
+    : '';
+  $('#d-fit-h').textContent = `Why it scored ${j.score}`;
+  if (!a) {
+    $('#d-factors').replaceChildren(el('p', { class: 'muted small', text: 'Breakdown not computed yet (it fills in within a few minutes). Reasons so far:' }),
+      el('div', { class: 'chips' }, ...(j.score_reasons || []).map((r) => el('span', { class: 'chip', text: r }))));
+    $('#d-pros').replaceChildren(); $('#d-cons').replaceChildren(); $('#d-notes-list').replaceChildren();
+    return;
+  }
+  const MAXP = 20; // largest swing any one factor has; bars are scaled to it
+  const row = (label, detail, pts, cls = '') => el('div', { class: `fx-row ${cls}` },
+    el('span', { class: 'fx-label', text: label }),
+    el('span', { class: 'fx-detail', text: detail }),
+    el('span', { class: `fx-pts ${pts > 0 ? 'pos' : pts < 0 ? 'neg' : 'zero'}`, text: cls ? String(pts) : signed(pts) }),
+    cls ? null : el('span', { class: 'fx-bar', 'aria-hidden': 'true' },
+      el('span', { class: pts >= 0 ? 'pos' : 'neg', style: `width:${Math.min(50, (Math.abs(pts) / MAXP) * 50)}%;${pts >= 0 ? 'left:50%' : `right:50%`}` })));
+  const label = Object.fromEntries(FACTORS.map(([k, l]) => [k, l]));
+  const sum = a.factors.reduce((s, x) => s + x.points, 0);
+  $('#d-factors').replaceChildren(
+    row('Base', 'Every posting that passes the title and location filter', a.base, 'base'),
+    ...a.factors.map((x) => row(label[x.key] || x.key, x.detail, x.points)),
+    row('Score', `${a.base} ${sum < 0 ? '−' : '+'} ${Math.abs(sum)}${a.total > 100 ? ' (capped at 100)' : a.total < 0 ? ' (floored at 0)' : ''}`, j.score, 'base total'));
+  const li = (t) => el('li', { text: t });
+  $('#d-pros').replaceChildren(...(a.pros.length ? a.pros.map(li) : [el('li', { class: 'none', text: 'None found' })]));
+  $('#d-cons').replaceChildren(...(a.cons.length ? a.cons.map(li) : [el('li', { class: 'none', text: 'None found' })]));
+  $('#d-notes-list').replaceChildren(...a.notes.map(li));
+}
+
 const extLink = (href, text, cls = 'btn sm') => el('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', text });
 const linkedinSearch = (q) => `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(q)}`;
 
@@ -573,12 +705,20 @@ function route(silent) {
   load().catch((e) => { if (!silent) toast(e.message); });
 }
 
-document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { setFoundStatus(b.dataset.status); loadFound(); }));
+document.querySelectorAll('.seg button[data-status]').forEach((b) => b.addEventListener('click', () => { setFoundStatus(b.dataset.status); loadFound(); }));
 let qTimer;
 $('#q').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.found.q = e.target.value.trim(); loadFound(); }, 250); });
 $('#min-score').addEventListener('change', (e) => { state.found.minScore = e.target.value; loadFound(); });
 $('#sort').addEventListener('change', (e) => { state.found.sort = e.target.value; loadFound(); });
 $('#found-more').addEventListener('click', () => loadFound(true));
+$('#hide-applied').checked = state.found.hideApplied;
+$('#hide-applied').addEventListener('change', (e) => { state.found.hideApplied = e.target.checked; savePrefs(); loadFound(); });
+const setLayout = (layout) => {
+  state.found.layout = layout;
+  document.querySelectorAll('#layout button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.layout === layout)));
+};
+setLayout(state.found.layout);
+document.querySelectorAll('#layout button').forEach((b) => b.addEventListener('click', () => { setLayout(b.dataset.layout); savePrefs(); loadFound(); }));
 $('#d-save').addEventListener('click', () => saveDetail());
 document.querySelectorAll('#d-actions [data-set]').forEach((b) => b.addEventListener('click', () => {
   $('#d-status').value = b.dataset.set; saveDetail();

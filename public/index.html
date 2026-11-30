@@ -58,11 +58,20 @@
           <select id="sort" aria-label="Sort">
             <option value="score">Best fit</option>
             <option value="recent">Newest</option>
+            <option value="pay">Top pay</option>
           </select>
+        </div>
+        <div class="row2">
+          <label class="toggle"><input type="checkbox" id="hide-applied"> Hide companies I’ve applied to</label>
+          <div class="seg seg-2" role="radiogroup" aria-label="Layout" id="layout">
+            <button type="button" data-layout="cards" aria-pressed="true">Cards</button>
+            <button type="button" data-layout="table" aria-pressed="false">Breakdown</button>
+          </div>
         </div>
       </div>
       <p class="count" id="found-count"></p>
       <div class="list" id="found-list"></div>
+      <div class="tablewrap" id="found-table" hidden></div>
       <button type="button" class="more" id="found-more" hidden>Show more</button>
     </section>
 
@@ -144,7 +153,16 @@
         <button class="close" value="close" aria-label="Close">✕</button>
       </div>
       <div class="d-meta" id="d-meta"></div>
-      <div class="chips" id="d-reasons"></div>
+      <p class="applied-note" id="d-applied" hidden></p>
+      <section class="fit" id="d-fit" aria-labelledby="d-fit-h">
+        <h3 id="d-fit-h">Why it scored</h3>
+        <div class="fx" id="d-factors"></div>
+        <div class="pc-grid">
+          <div class="pc-col pros"><h3>Pros</h3><ul id="d-pros"></ul></div>
+          <div class="pc-col cons"><h3>Cons</h3><ul id="d-cons"></ul></div>
+        </div>
+        <ul class="notes" id="d-notes-list"></ul>
+      </section>
       <a class="btn" id="d-link" target="_blank" rel="noopener noreferrer">Open posting</a>
       <div class="actions" id="d-actions">
         <button type="button" class="btn primary" data-set="flagged">Prepare this</button>

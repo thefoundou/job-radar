@@ -68,47 +68,138 @@ export interface ScoreInput {
   startup: boolean;
 }
 
-export function scoreJob(j: ScoreInput): { score: number; reasons: string[] } {
+/** Bump when the rules below change: the cron re-analyzes rows stored under an older version. */
+export const ANALYSIS_VERSION = 1;
+export const BASE_SCORE = 35;
+
+export type FactorKey = 'level' | 'location' | 'pay' | 'stack' | 'focus' | 'type' | 'experience' | 'company';
+/** One line of the score: what was found and how many points it moved the score. */
+export interface Factor { key: FactorKey; points: number; detail: string }
+/** Everything the app shows about a posting's fit: the score's parts plus pros and cons. */
+export interface Analysis {
+  v: number;
+  base: number;
+  total: number;      // base + points, before clamping to 0-100
+  factors: Factor[];  // one per FactorKey, in display order
+  pros: string[];
+  cons: string[];
+  notes: string[];    // neutral facts worth knowing (hybrid days, years asked within range…)
+}
+
+// Languages a posting might lean on that aren't on Ryan's resume.
+const GAPS: Array<[string, RegExp]> = [
+  ['Go', /\bgolang\b|\bGo\b(?=\s*(?:[,/)]|and\b|or\b))|(?:[,(/]|\band|\bor)\s*Go\b/],
+  ['Rust', /\bRust\b/],
+  ['Ruby/Rails', /\bRuby\b|\bRails\b/],
+  ['Elixir', /\bElixir\b/],
+  ['C#/.NET', /C#|\.NET\b/],
+  ['PHP', /\bPHP\b/],
+];
+
+// Things in the description that don't move the score but are worth seeing at a glance.
+const SIGNAL_PROS: Array<[RegExp, string]> = [
+  [/\b(equity|stock options|rsus?)\b/i, 'Equity offered'],
+  [/401\s?\(?k\)?[^.]{0,60}\bmatch/i, '401(k) match'],
+  [/\b(learning|education|professional development) (budget|stipend|allowance)\b/i, 'Learning budget'],
+  [/\b(greenfield|zero to one|from the ground up|from scratch)\b|\b0\s?(?:to|→|->)\s?1\b/i, 'Greenfield / 0→1 work'],
+  [/\b(seed|series [a-c])\b|\bearly[- ]stage\b/i, 'Early-stage company'],
+];
+const SIGNAL_CONS: Array<[RegExp, string]> = [
+  [/\bon[- ]call\b|\bpagerduty\b/i, 'On-call rotation mentioned'],
+  [/\b(5|five) days (a|per) week\b[^.]{0,30}\b(office|on[- ]?site|in[- ]person)\b|\b(fully|100%) (in[- ]office|on[- ]?site|in[- ]person)\b/i, 'Fully in-office'],
+  [/\b(security clearance|ts\/sci|secret clearance)\b/i, 'Needs a security clearance'],
+  [/\btravel\b[^.]{0,20}\b\d{2}%/i, 'Regular travel'],
+  [/\b(contract(-to-hire)? (role|position)|this is a contract|fixed[- ]term|temporary (role|position))\b/i, 'Contract / fixed-term role'],
+];
+const DAYS = '(one|two|three|four|1|2|3|4)';
+const HYBRID = new RegExp(`\\b${DAYS}\\s*(?:\\(\\d\\)\\s*)?days? (?:a|per|each) week\\b[^.]{0,40}\\b(?:office|on[- ]?site|in[- ]person)\\b|\\b(?:office|on[- ]?site|in[- ]person)\\b[^.]{0,40}\\b${DAYS}\\s*days? (?:a|per|each) week\\b`, 'i');
+
+export function scoreJob(j: ScoreInput): { score: number; reasons: string[]; analysis: Analysis } {
   // 35 base; a senior NYC backend role with posted $200K+ pay and a few stack matches lands ~85.
-  let s = 35;
+  // `reasons` keeps the original short strings (the prep routine and tracker read them).
   const r: string[] = [];
+  const f = {} as Record<FactorKey, Factor>;
+  const set = (key: FactorKey, points: number, detail: string, reason: string | null = detail) => {
+    f[key] = { key, points, detail };
+    if (reason) r.push(reason);
+  };
   const t = j.title;
+  const hasDesc = !!j.description && !/^\((no description|description unavailable)\)$/.test(j.description);
 
   const tNoMts = t.replace(/member of technical staff|\bmts\b/gi, 'senior');
-  if (/\bstaff\b/i.test(tNoMts)) { s += 5; r.push('Staff level (a reach)'); }
-  else if (/\b(senior|sr\.?|lead|iii|3)\b/i.test(tNoMts)) { s += 15; r.push('Senior / lead level'); }
-  else if (/\b(ii|2|associate|junior|jr\.?)\b/i.test(t)) { s -= 15; r.push('Mid-level title'); }
-  else r.push('Level not stated');
+  if (/\bstaff\b/i.test(tNoMts)) set('level', 5, 'Staff level (a reach)');
+  else if (/\b(senior|sr\.?|lead|iii|3)\b/i.test(tNoMts)) set('level', 15, 'Senior / lead level');
+  else if (/\b(ii|2|associate|junior|jr\.?)\b/i.test(t)) set('level', -15, 'Mid-level title');
+  else set('level', 0, 'Level not stated');
 
   const nyc = LOC_NYC.test(j.location);
   const remote = LOC_REMOTE_US.test(j.location);
-  if (nyc && remote) { s += 12; r.push('NYC or remote US'); }
-  else if (remote) { s += 8; r.push('Remote US: can start before the March move'); }
-  else if (nyc) { s += 10; r.push('NYC'); }
+  if (nyc && remote) set('location', 12, 'NYC or remote US');
+  else if (remote) set('location', 8, 'Remote US: can start before the March move');
+  else if (nyc) set('location', 10, 'NYC');
+  else set('location', 0, 'Location unclear', null);
 
-  if (j.compMin !== null && j.compMin >= 200_000) { s += 15; r.push('Whole pay range is $200K+'); }
-  else if (j.compMax !== null && j.compMax >= 200_000) { s += 10; r.push('Pay range reaches $200K+'); }
-  else if (j.compMax !== null && j.compMax < 180_000) { s -= 15; r.push('Pay tops out under $180K'); }
-  else if (j.compMax === null) r.push('No pay range found');
+  const k = (n: number) => `$${Math.round(n / 1000)}K`;
+  const range = j.compMin !== null && j.compMax !== null ? ` (${k(j.compMin)} – ${k(j.compMax)})` : '';
+  if (j.compMin !== null && j.compMin >= 200_000) set('pay', 15, `Whole pay range is $200K+${range}`, 'Whole pay range is $200K+');
+  else if (j.compMax !== null && j.compMax >= 200_000) set('pay', 10, `Pay range reaches $200K+${range}`, 'Pay range reaches $200K+');
+  else if (j.compMax !== null && j.compMax < 180_000) set('pay', -15, `Pay tops out under $180K${range}`, 'Pay tops out under $180K');
+  else if (j.compMax === null) set('pay', 0, 'No pay range found');
+  else set('pay', 0, `Pay tops out between $180K and $200K${range}`, null);
 
   const text = `${t}\n${j.description}`;
   const hits = STACK.filter(([, re]) => re.test(text)).map(([name]) => name);
-  if (hits.length) { s += Math.min(18, hits.length * 3); r.push(`Stack match: ${hits.join(', ')}`); }
+  if (hits.length) set('stack', Math.min(18, hits.length * 3), `Stack match: ${hits.join(', ')}`);
+  else set('stack', 0, hasDesc ? 'None of your stack is mentioned' : 'No description yet to match against', null);
 
   const focus = t.match(FOCUS);
-  if (focus) { s += 6; r.push(`Role focus: ${focus[1].toLowerCase()}`); }
+  if (focus) set('focus', 6, `Role focus: ${focus[1].toLowerCase()}`);
+  else set('focus', 0, 'No backend / platform focus in the title', null);
 
-  if (/\b(front[- ]?end|frontend|ui engineer)\b/i.test(t)) { s -= 15; r.push('Frontend role'); }
-  else if (/\bfull[- ]?stack\b/i.test(t)) { s -= 3; r.push('Full-stack'); }
+  if (/\b(front[- ]?end|frontend|ui engineer)\b/i.test(t)) set('type', -15, 'Frontend role');
+  else if (/\bfull[- ]?stack\b/i.test(t)) set('type', -3, 'Full-stack');
+  else set('type', 0, 'Not frontend or full-stack', null);
 
   const yrs = yearsRequired(j.description);
-  if (yrs !== null && yrs >= 10) { s -= 20; r.push(`Asks ${yrs}+ years`); }
-  else if (yrs !== null && yrs >= 8) { s -= 10; r.push(`Asks ${yrs}+ years`); }
-  else if (yrs !== null) r.push(`Asks ${yrs}+ years`);
+  if (yrs !== null && yrs >= 10) set('experience', -20, `Asks ${yrs}+ years`);
+  else if (yrs !== null && yrs >= 8) set('experience', -10, `Asks ${yrs}+ years`);
+  else if (yrs !== null) set('experience', 0, `Asks ${yrs}+ years`);
+  else set('experience', 0, 'No years requirement found', null);
 
-  if (j.startup) { s += 5; r.push('Startup'); }
+  if (j.startup) set('company', 5, 'Startup');
+  else set('company', 0, 'Established company', null);
 
-  return { score: Math.max(0, Math.min(100, Math.round(s))), reasons: r };
+  const order: FactorKey[] = ['level', 'location', 'pay', 'stack', 'focus', 'type', 'experience', 'company'];
+  const factors = order.map((key) => f[key]);
+  const total = BASE_SCORE + factors.reduce((a, x) => a + x.points, 0);
+
+  const pros: string[] = [];
+  const cons: string[] = [];
+  const notes: string[] = [];
+  for (const x of factors) {
+    if (x.points > 0) pros.push(x.detail);
+    else if (x.points < 0) cons.push(x.detail);
+  }
+  if (j.compMax === null) cons.push('No pay range posted');
+  if (hasDesc && !hits.length) cons.push('None of your stack is mentioned');
+  if (yrs !== null && yrs >= 6 && yrs < 8) cons.push(`Asks ${yrs}+ years (you have about 4.5)`);
+  else if (yrs !== null && yrs < 6) notes.push(`Asks ${yrs}+ years: within your range`);
+  if (f.level.points === 0) notes.push('Level not stated in the title');
+
+  if (hasDesc) {
+    const gaps = GAPS.filter(([, re]) => re.test(j.description)).map(([name]) => name);
+    if (gaps.length) cons.push(`Mentions ${gaps.join(', ')} (not on your resume)`);
+    for (const [re, label] of SIGNAL_PROS) if (re.test(j.description)) pros.push(label);
+    for (const [re, label] of SIGNAL_CONS) if (re.test(j.description)) cons.push(label);
+    const hy = j.description.match(HYBRID);
+    if (hy && !cons.includes('Fully in-office')) {
+      const n = (hy[1] || hy[2]).toLowerCase();
+      notes.push(`Hybrid: ${n} day${n === '1' || n === 'one' ? '' : 's'} a week in the office`);
+    }
+  } else notes.push('Description not fetched yet; pros and cons fill in once it is');
+
+  const score = Math.max(0, Math.min(100, Math.round(total)));
+  return { score, reasons: r, analysis: { v: ANALYSIS_VERSION, base: BASE_SCORE, total, factors, pros, cons, notes } };
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', hellip: '…' };
