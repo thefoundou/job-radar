@@ -9,6 +9,12 @@ export default {
     if (denied) return denied;
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
+      // Defense in depth against cross-site request forgery: a signed-in browser must not be
+      // made to change data by another site. Browsers label those requests cross-site; the
+      // Apps Script and routines (service token, no browser) don't send the header at all.
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers.get('Sec-Fetch-Site') === 'cross-site') {
+        return new Response(JSON.stringify({ error: 'cross-site request refused' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
       try {
         return await handleApi(req, env, url);
       } catch (e) {
