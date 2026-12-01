@@ -39,7 +39,10 @@ export async function requireAccess(req: Request, env: Env): Promise<Response | 
     const payload = b64urlJSON(p);
     const iss = teamUrl(env);
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (payload.iss !== iss || !aud.includes(env.ACCESS_AUD) || !(payload.exp * 1000 > Date.now())) throw new Error('claims');
+    const now = Date.now();
+    if (header.alg !== 'RS256') throw new Error('alg');
+    if (payload.iss !== iss || !aud.includes(env.ACCESS_AUD) || !(payload.exp * 1000 > now)) throw new Error('claims');
+    if (typeof payload.nbf === 'number' && payload.nbf * 1000 > now + 60_000) throw new Error('nbf'); // 60s clock skew
     const jwk = (await certs(iss)).find((k) => k.kid === header.kid);
     if (!jwk) throw new Error('kid');
     const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);

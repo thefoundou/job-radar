@@ -1,0 +1,13 @@
+# Dependabot: weekly version-update PRs, with minor/patch bumps grouped so they arrive as one PR.
+# Security updates also need "Dependabot security updates" turned on under
+# Settings → Code security (free for private repos too).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
