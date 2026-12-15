@@ -27,6 +27,7 @@ export interface Env {
   MAIL_REVIEW_WEBHOOK_TOKEN?: string; // secret: bearer token for that webhook, if any
   PREP_DAILY_HOUR?: string;     // local hour the app calls the prep routine if there's work (default 6; "off" disables)
   STUDY_TRIGGER?: string;       // when interview research starts: "applied" (default) or "interview"
+  HN_SOURCE?: string;           // "off" stops reading Hacker News "Who is hiring?" threads (default on)
 }
 
 /** YYYY-MM-DD and hour in the configured time zone. */

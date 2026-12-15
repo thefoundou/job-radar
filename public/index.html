@@ -124,11 +124,28 @@
       <div class="card">
         <h2>Scanning</h2>
         <p class="muted" id="scan-status"></p>
-        <div class="actions"><button type="button" class="btn" id="scan-now">Scan the next board now</button></div>
+        <div class="actions"><button type="button" class="btn" id="scan-now">Scan the next boards now</button></div>
         <p class="muted small" id="scan-result" role="status"></p>
       </div>
       <div class="card">
+        <h2>Hacker News “Who is hiring?”</h2>
+        <p class="muted" id="hn-status"></p>
+        <p class="muted small">Each month’s thread is read as posts come in. A post in NYC or US-remote that links an Ashby, Greenhouse or Lever board adds that board below; other engineering posts show up as postings.</p>
+        <div class="actions"><button type="button" class="btn" id="hn-now">Read new posts now</button></div>
+        <p class="muted small" id="hn-result" role="status"></p>
+      </div>
+      <div class="card">
         <h2>Job boards</h2>
+        <p class="muted small" id="boards-summary"></p>
+        <form id="board-add" class="board-add">
+          <label for="board-url" class="small">Add a company by its job board link</label>
+          <input id="board-url" type="text" inputmode="url" autocomplete="off" placeholder="jobs.ashbyhq.com/acme · boards.greenhouse.io/acme · jobs.lever.co/acme" required>
+          <div class="actions">
+            <input id="board-company" type="text" placeholder="Company name" maxlength="100" aria-label="Company name">
+            <button type="submit" class="btn">Add</button>
+          </div>
+          <p class="muted small" id="board-add-result" role="status"></p>
+        </form>
         <div id="boards" class="boards"></div>
       </div>
     </section>

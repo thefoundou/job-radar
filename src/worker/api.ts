@@ -2,7 +2,9 @@ import { localNow, type Env } from './env';
 import { notePrepReady } from './alerts';
 import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
 import { checkJobForm, parseForm, prepQueue, prepStatus, requestPrep } from './prep';
-import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
+import { backfillDescriptions, scanDue } from './scan';
+import { hnStatus, runHn } from './hn';
+import { extractBoards } from '../shared/hn';
 import { companyInfo, companyPatch, upsertCompany } from './companies';
 import { checkMail, ingestMail, mailStatus, maybeRequestMailReview } from './mail';
 import { dueCompanies, requestResearch, saveStudy, setItemDone, studyDetail, studyList } from './study';
@@ -50,13 +52,15 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
        FROM jobs`,
     ).bind(day).first();
     const scans = await env.DB.prepare(
-      `SELECT day, COUNT(*) AS boards, SUM(ok) AS ok, SUM(new_count) AS new_count, MAX(ran_at) AS last_ran
-       FROM scans GROUP BY day ORDER BY day DESC LIMIT 14`,
+      'SELECT day, boards, ok, new_count, last_ran FROM scan_days ORDER BY day DESC LIMIT 14',
     ).all();
     const boards = await env.DB.prepare(
-      `SELECT COUNT(*) AS total, SUM(last_error IS NOT NULL) AS failing FROM boards WHERE enabled = 1`,
-    ).first();
-    return json({ day, counts, scans: scans.results, boards, prep: await prepStatus(env), mail: await mailStatus(env),
+      `SELECT SUM(enabled = 1) AS total, SUM(enabled = 1 AND last_error IS NOT NULL) AS failing,
+         SUM(enabled = 1 AND last_matched > 0) AS with_matches, SUM(enabled = 0) AS disabled,
+         SUM(enabled = 1 AND source = 'hn') AS from_hn, SUM(enabled = 1 AND next_scan_at <= ?) AS due
+       FROM boards`,
+    ).bind(new Date().toISOString()).first();
+    return json({ day, counts, scans: scans.results, boards, hn: await hnStatus(env), prep: await prepStatus(env), mail: await mailStatus(env),
       study_trigger: env.STUDY_TRIGGER === 'interview' ? 'interview' : 'applied' });
   }
 
@@ -287,15 +291,51 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   }
 
   if (path === '/api/boards' && m === 'GET') {
-    const rs = await env.DB.prepare('SELECT * FROM boards ORDER BY company').all();
+    const rs = await env.DB.prepare(
+      `SELECT slug, ats, company, startup, enabled, source, added_at, note, last_scanned_at, next_scan_at, last_error, last_count,
+         last_matched, fail_count FROM boards ORDER BY enabled DESC, COALESCE(last_matched, 0) > 0 DESC, company COLLATE NOCASE`,
+    ).all();
     return json(rs.results);
   }
+  // Add a board from a link to it (jobs.ashbyhq.com/acme, boards.greenhouse.io/acme, jobs.lever.co/acme).
+  if (path === '/api/boards' && m === 'POST') {
+    let body: any;
+    try { body = await req.json(); } catch { return bad('invalid JSON'); }
+    const link = typeof body?.url === 'string' ? extractBoards(body.url.slice(0, 500))[0] : null;
+    if (!link) return bad('paste a jobs.ashbyhq.com, boards.greenhouse.io or jobs.lever.co link');
+    // Links are read lowercase; keep the spelling of a board that's already listed ("DeepL").
+    const known = await env.DB.prepare('SELECT slug FROM boards WHERE ats = ? AND slug = ? COLLATE NOCASE')
+      .bind(link.ats, link.slug).first<{ slug: string }>();
+    if (known) link.slug = known.slug;
+    const company = typeof body.company === 'string' && body.company.trim() ? body.company.trim().slice(0, 100) : link.slug;
+    const startup = body.startup === false || body.startup === 0 ? 0 : 1;
+    const res = await env.DB.prepare(
+      `INSERT INTO boards (slug, ats, company, startup, source, added_at, next_scan_at) VALUES (?, ?, ?, ?, 'manual', ?, '')
+       ON CONFLICT(ats, slug) DO UPDATE SET enabled = 1, next_scan_at = '', fail_count = 0`,
+    ).bind(link.slug, link.ats, company, startup, new Date().toISOString()).run();
+    return json({ ...link, company, added: !!res.meta.changes });
+  }
+  const boardMatch = path.match(/^\/api\/boards\/(greenhouse|ashby|lever)\/([A-Za-z0-9._-]+)$/);
+  if (boardMatch && m === 'PATCH') {
+    let body: any;
+    try { body = await req.json(); } catch { return bad('invalid JSON'); }
+    if (typeof body?.enabled !== 'boolean') return bad('enabled must be true or false');
+    const res = await env.DB.prepare(
+      `UPDATE boards SET enabled = ?, fail_count = 0, next_scan_at = CASE WHEN ? THEN '' ELSE next_scan_at END,
+         note = CASE WHEN ? THEN note ELSE 'Switched off in the app' END WHERE ats = ? AND slug = ?`,
+    ).bind(body.enabled ? 1 : 0, body.enabled ? 1 : 0, body.enabled ? 1 : 0, boardMatch[1], boardMatch[2]).run();
+    if (!res.meta.changes) return bad('not found', 404);
+    return json({ ok: true });
+  }
 
-  // Runs one scan step now (next due board, else description backfill), ignoring the morning window.
+  // Runs one scan step now (the next batch of due boards, else description backfill).
   if (path === '/api/scan-now' && m === 'POST') {
-    const board = await nextDueBoard(env);
-    const msg = board ? await scanBoard(env, board, localNow(env).day) : `backfilled ${await backfillDescriptions(env)} descriptions`;
+    const msg = (await scanDue(env, localNow(env).day)) ?? `nothing due; backfilled ${await backfillDescriptions(env)} descriptions`;
     return json({ result: msg });
+  }
+  // Reads the next page of new Hacker News "Who is hiring?" posts now.
+  if (path === '/api/hn/read-now' && m === 'POST') {
+    return json({ result: await runHn(env, localNow(env).day) });
   }
 
   if (path === '/api/prepare-now' && m === 'POST') {

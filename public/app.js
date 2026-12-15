@@ -68,6 +68,7 @@ const fmtDay = (d) => {
 };
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
 const scoreClass = (s) => (s >= 75 ? 's-high' : s >= 60 ? 's-mid' : '');
+const isHn = (j) => String(j.id || '').startsWith('hn:');
 
 function jobCard(j, { quick = false } = {}) {
   const card = el('div', { role: 'button', tabindex: '0', class: 'job' + (j.closed ? ' closed' : ''),
@@ -77,7 +78,7 @@ function jobCard(j, { quick = false } = {}) {
     el('span', { class: 'co', text: j.company }),
     el('span', { class: `score ${scoreClass(j.score)}`, text: String(j.score), 'aria-label': `Fit score ${j.score}` }),
     el('span', { class: 'title', text: j.title }),
-    el('span', { class: 'meta', text: [j.location, payText(j), j.closed ? 'Posting closed' : `Found ${fmtDay(j.first_seen)}`].filter(Boolean).join(' · ') }),
+    el('span', { class: 'meta', text: [j.location, payText(j), isHn(j) ? 'Hacker News post' : null, j.closed ? 'Posting closed' : `Found ${fmtDay(j.first_seen)}`].filter(Boolean).join(' · ') }),
     j.status === 'needs_input' && j.next_step ? el('span', { class: 'meta todo', text: j.next_step }) : null,
     el('span', { class: 'why' },
       j.status !== 'new' ? el('span', { class: `chip status st-${j.status}`, text: STATUS_LABEL[j.status] || j.status }) : null,
@@ -152,9 +153,11 @@ async function refreshSummary() {
   const pendingMail = s.mail?.pending_review || 0;
   badge.hidden = !pendingMail; badge.textContent = String(pendingMail);
   const last = (s.scans || [])[0];
+  const b = s.boards || {};
   $('#scan-status').textContent = last
-    ? `Last scan ${fmtDay(last.day)}: ${last.ok} of ${s.boards?.total ?? '?'} boards OK, ${last.new_count} new postings. ${s.boards?.failing ? `${s.boards.failing} board(s) failing.` : ''}`
-    : 'No scans yet. Boards are scanned in the four hours before your morning notification.';
+    ? `${b.total ?? '?'} boards watched, ${b.with_matches || 0} with matching roles. ${fmtDay(last.day)}: ${last.ok} of ${last.boards} scans OK, ${last.new_count} new postings.` +
+      `${b.due ? ` ${b.due} due now.` : ''}${b.failing ? ` ${b.failing} failing.` : ''}`
+    : 'No scans yet. Boards with matching roles are rescanned about hourly, quiet ones every few hours.';
   return s;
 }
 
@@ -516,12 +519,42 @@ async function loadInbox() {
 }
 
 // ---------- Settings ----------
+const ATS_LABEL = { greenhouse: 'Greenhouse', ashby: 'Ashby', lever: 'Lever' };
+const SOURCE_LABEL = { watchlist: 'your watchlist', research: 'researched', hn: 'found on HN', manual: 'added in the app' };
+
+function boardRow(b) {
+  const status = !b.enabled ? (b.note || 'Switched off')
+    : b.last_error ? `Failing: ${b.last_error}`
+    : !b.last_scanned_at ? 'Not scanned yet'
+    : `${b.last_matched ?? 0} matching of ${b.last_count ?? 0}`;
+  const toggle = el('button', { type: 'button', class: 'btn sm', text: b.enabled ? 'Switch off' : 'Switch on',
+    onclick: async (e) => {
+      e.target.disabled = true;
+      try { await api(`/api/boards/${b.ats}/${encodeURIComponent(b.slug)}`, { method: 'PATCH', body: JSON.stringify({ enabled: !b.enabled }) }); await loadSettings(); }
+      catch (err) { toast(err.message); e.target.disabled = false; }
+    } });
+  return el('div', { class: 'row' },
+    el('span', { class: 'name' }, el('span', { text: b.company }), el('small', { text: `${ATS_LABEL[b.ats] || b.ats} · ${SOURCE_LABEL[b.source] || b.source}${b.startup ? ' · startup' : ''}` })),
+    el('span', { class: 'side' }, el('span', { class: b.enabled && b.last_error ? 'err small' : 'muted small', text: status }), toggle));
+}
+
 async function loadSettings() {
-  await refreshSummary();
+  const s = await refreshSummary();
+  const hn = s.hn || {};
+  $('#hn-status').textContent = !hn.enabled ? 'Off (HN_SOURCE is "off").'
+    : !hn.last_run ? 'Not read yet. The first run reads this month’s thread from the start.'
+    : `${hn.thread ? `${hn.thread.month} thread. ` : ''}Last read ${fmtTime(hn.last_run)}: ${(hn.last_result || '…').replace(/^hn [^:]*:\s*/, '')}. ${hn.open_postings} open HN postings, ${hn.boards_added} boards found on HN.`;
   const boards = await api('/api/boards');
-  $('#boards').replaceChildren(...boards.map((b) => el('div', {},
-    el('span', { text: b.company }),
-    el('span', { class: b.last_error ? 'err' : 'muted', text: b.last_error ? 'Failing' : b.last_scanned_at ? `${b.last_count ?? 0} postings` : 'Not scanned yet' }))));
+  const groups = [
+    ['With matching roles', boards.filter((b) => b.enabled && !b.last_error && b.last_matched > 0), true],
+    ['No matching roles right now', boards.filter((b) => b.enabled && !b.last_error && !(b.last_matched > 0)), false],
+    ['Failing', boards.filter((b) => b.enabled && b.last_error), true],
+    ['Switched off', boards.filter((b) => !b.enabled), false],
+  ].filter(([, list]) => list.length);
+  const bs = s.boards || {};
+  $('#boards-summary').textContent = `${bs.total ?? boards.length} boards: ${bs.with_matches || 0} with matching roles, ${bs.from_hn || 0} found on Hacker News${bs.disabled ? `, ${bs.disabled} switched off` : ''}.`;
+  $('#boards').replaceChildren(...groups.map(([label, list, open]) =>
+    el('details', { open }, el('summary', { text: `${label} (${list.length})` }), ...list.map(boardRow))));
   await refreshPushUi();
 }
 
@@ -735,6 +768,22 @@ $('#scan-now').addEventListener('click', async (e) => {
   try { const r = await api('/api/scan-now', { method: 'POST' }); $('#scan-result').textContent = r.result; loadSettings(); }
   catch (err) { $('#scan-result').textContent = err.message; }
   e.target.disabled = false;
+});
+$('#hn-now').addEventListener('click', async (e) => {
+  e.target.disabled = true; $('#hn-result').textContent = 'Reading…';
+  try { const r = await api('/api/hn/read-now', { method: 'POST' }); $('#hn-result').textContent = r.result; loadSettings(); }
+  catch (err) { $('#hn-result').textContent = err.message; }
+  e.target.disabled = false;
+});
+$('#board-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const out = $('#board-add-result');
+  try {
+    const r = await api('/api/boards', { method: 'POST', body: JSON.stringify({ url: $('#board-url').value, company: $('#board-company').value }) });
+    out.textContent = `${r.added ? 'Added' : 'Already on the list (switched on)'}: ${r.company} (${ATS_LABEL[r.ats]}). It’s scanned on the next tick.`;
+    $('#board-url').value = ''; $('#board-company').value = '';
+    loadSettings();
+  } catch (err) { out.textContent = err.message; }
 });
 $('#mail-check').addEventListener('click', async (e) => {
   e.target.disabled = true;

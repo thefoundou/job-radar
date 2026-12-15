@@ -5,12 +5,43 @@
 // leans toward startups.
 
 export const TITLE_YES = /\b(software|backend|back-end|back end|platform|full[- ]?stack|infrastructure|distributed systems|search|data|ai|ml|product) (engineer|developer)|\bengineer(ing)? (ii|iii|iv)\b|\bsoftware engineer|\bmember of technical staff\b|\btech(nical)? lead\b|\bswe\b/i;
+/**
+ * Titles outside the usual ladder that are still backend-shaped work, mostly at startups:
+ * founding and forward-deployed engineers, bare "Senior Engineer", "Engineer, Platform"
+ * style inverted titles, language-named roles, and integration / identity / API engineers.
+ * Each entry's label is shown on the posting so it's clear why it surfaced.
+ */
+export const NICHE_TITLES: Array<[string, RegExp]> = [
+  ['Founding engineer', /\b(founding|first)\b[^,|;]{0,30}\b(engineer|developer|member of technical staff|mts)\b|\bearly engineer\b|\bengineer #\s?\d\b/i],
+  ['Forward-deployed engineer', /\bforward[- ]deployed\b[^,|;]{0,25}\b(engineer|developer)\b|\bfde\b/i],
+  ['Engineer (field in the title)', /\bengineer\s*[,(–—:-]\s*(backend|back-end|platform|infrastructure|infra|apis?|search|data|distributed|core|systems|server|integrations?|identity|auth|payments|developer|product|full[- ]?stack|ai|ml|agents?|mcp)\b/i],
+  ['Senior / lead engineer', /\b(senior|sr\.?|staff|lead) engineer\b|^\W*(senior |sr\.? |staff |lead )?engineers?\W*$/i],
+  ['Language-named role', /\b(java|kotlin|scala|python|node(\.?js)?|typescript|go|golang|rust|elixir|ruby|rails|clojure|haskell|ocaml) (software )?(engineer|developer)\b/i],
+  ['Integration / API / identity engineer', /\b(api|apis|integrations?|identity|auth|relevance|ranking|core|server|developer (experience|productivity|tools)|devex|gen ?ai|llm|agents?|ai agents?) (engineer|developer)\b/i],
+  ['Software development engineer', /\bsoftware development engineer\b|\bsde\s?(i{1,3}|[1-3])?\b/i],
+  ['Architect / engineering lead', /\b(software|backend|platform|api) architect\b|\bengineering lead\b/i],
+];
 export const TITLE_NO = /\b(manager|director|head of|vp|intern|internship|new grad|university|apprentice|sales|solutions|support|recruit|designer|analyst|scientist|counsel|account|marketing|security engineer|ios|android|mobile|embedded|hardware|firmware|qa|test engineer|sdet|principal)\b/i;
-export const LOC_NYC = /new york|\bnyc\b|brooklyn|manhattan/i;
-export const LOC_REMOTE_US = /remote\W{0,3}(us|u\.s\.|usa|united states|north america|americas)\b|^remote$|united states\W{0,3}remote|\bus[- ]remote\b|anywhere in the us/i;
+/** Extra exclusions for niche titles only, so the wider net doesn't pull in other engineering disciplines. */
+export const NICHE_NO = /\b(mechanical|electrical|civil|structural|chemical|manufacturing|industrial|process|field|network|hvac|rf|optical|photonics|validation|construction|facilities|avionics|propulsion|robotics|perception|technician|cto|co-?founder|devops|sre|reliability|research|frontend|front-end|game|unity|blockchain|smart contract|customer|implementation|deployment strategist|analytics|gtm|go-to-market|safety|compliance|it engineer)\b/i;
+// A bare "NY" counts only as its own location entry ("SF / NY", "NY; Remote"), so "Albany, NY" doesn't.
+export const LOC_NYC = /new york|\bnyc\b|brooklyn|manhattan|(?:^|[\/;|•]\s*)ny\s*(?=$|[\/;|•(])/i;
+export const LOC_REMOTE_US = /remote\W{0,3}(us|u\.s\.|usa|united states|north america|americas)\b|^remote$|united states\W{0,3}remote|\b(us|usa|u\.s\.)\W{1,3}remote\b|remote (in|within) (the )?(us|u\.s\.|usa|united states)\b|anywhere in the us|remote\W{0,3}(worldwide|global|anywhere)\b/i;
+
+/** Which niche pattern a title matched (null for an ordinary ladder title, or no match). */
+export function nicheTitle(title: string): string | null {
+  if (TITLE_YES.test(title) || TITLE_NO.test(title) || NICHE_NO.test(title) || /\bIT\b/.test(title)) return null;
+  for (const [label, re] of NICHE_TITLES) if (re.test(title)) return label;
+  return null;
+}
+
+export const isEngineeringTitle = (title: string): boolean =>
+  (TITLE_YES.test(title) && !TITLE_NO.test(title)) || nicheTitle(title) !== null;
+
+export const isTargetLocation = (location: string): boolean => LOC_NYC.test(location) || LOC_REMOTE_US.test(location);
 
 export function isRelevant(title: string, location: string): boolean {
-  return TITLE_YES.test(title) && !TITLE_NO.test(title) && (LOC_NYC.test(location) || LOC_REMOTE_US.test(location));
+  return isEngineeringTitle(title) && isTargetLocation(location);
 }
 
 const toNumber = (n: string, k?: string): number => {
@@ -69,7 +100,7 @@ export interface ScoreInput {
 }
 
 /** Bump when the rules below change: the cron re-analyzes rows stored under an older version. */
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 3;
 export const BASE_SCORE = 35;
 
 export type FactorKey = 'level' | 'location' | 'pay' | 'stack' | 'focus' | 'type' | 'experience' | 'company';
@@ -129,6 +160,7 @@ export function scoreJob(j: ScoreInput): { score: number; reasons: string[]; ana
   const tNoMts = t.replace(/member of technical staff|\bmts\b/gi, 'senior');
   if (/\bstaff\b/i.test(tNoMts)) set('level', 5, 'Staff level (a reach)');
   else if (/\b(senior|sr\.?|lead|iii|3)\b/i.test(tNoMts)) set('level', 15, 'Senior / lead level');
+  else if (/\b(founding|first|early) ([\w/-]+ )?(engineer|developer|member of technical staff)\b/i.test(t)) set('level', 10, 'Founding role (usually senior-equivalent)');
   else if (/\b(ii|2|associate|junior|jr\.?)\b/i.test(t)) set('level', -15, 'Mid-level title');
   else set('level', 0, 'Level not stated');
 
@@ -185,6 +217,8 @@ export function scoreJob(j: ScoreInput): { score: number; reasons: string[]; ana
   if (yrs !== null && yrs >= 6 && yrs < 8) cons.push(`Asks ${yrs}+ years (you have about 4.5)`);
   else if (yrs !== null && yrs < 6) notes.push(`Asks ${yrs}+ years: within your range`);
   if (f.level.points === 0) notes.push('Level not stated in the title');
+  const niche = nicheTitle(t);
+  if (niche) notes.push(`Wider title match (${niche.toLowerCase()}): read the description to check the fit`);
 
   if (hasDesc) {
     const gaps = GAPS.filter(([, re]) => re.test(j.description)).map(([name]) => name);
