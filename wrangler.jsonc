@@ -15,9 +15,9 @@
     "not_found_handling": "single-page-application"
   },
 
-  // Every minute the Worker scans the one board most overdue for its hourly scan (one board
-  // per invocation keeps it inside the Workers free plan's CPU limit); with 43 boards every
-  // board is rescanned about once an hour. Spare ticks backfill job descriptions.
+  // Every minute the Worker scans a batch of the most overdue boards (sized to stay inside the
+  // Workers free plan's CPU limit): boards with matching roles about hourly, quiet ones every
+  // 6 hours. Some ticks read new Hacker News "Who is hiring?" posts or backfill descriptions.
   "triggers": { "crons": ["* * * * *"] },
 
   "d1_databases": [

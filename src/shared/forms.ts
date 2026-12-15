@@ -156,5 +156,6 @@ export async function fetchForm(jobId: string, posting: string, now = new Date()
     const { fields, notices } = parseLever(await r.text());
     return classifyForm('lever', fields, notices, posting, now);
   }
+  if (prefix === 'hn') throw new Error('Hacker News post: there is no form to read. Apply through the link or email in the post.');
   throw new Error(`unknown board for ${jobId}`);
 }

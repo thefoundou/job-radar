@@ -75,7 +75,9 @@ export async function processMails(env: Env, mails: ParsedMail[], now = new Date
   const known = new Set(ids.length ? (await env.DB.prepare(`SELECT id FROM emails WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids)
     .all<{ id: string }>()).results.map((r) => r.id) : []);
   const jobs = (await env.DB.prepare(
-    `SELECT id, company, title, status FROM jobs WHERE status NOT IN ('new', 'skipped')`,
+    // Same as status NOT IN ('new', 'skipped'), written as ranges so the status index reads only
+    // these rows instead of every posting (the table grows with every board scanned).
+    `SELECT id, company, title, status FROM jobs WHERE status < 'new' OR (status > 'new' AND status < 'skipped') OR status > 'skipped'`,
   ).all<CandidateJob>()).results;
 
   const results: MailResult[] = [];

@@ -12,16 +12,17 @@ jobs I flag. This repo is Phase 1 of moving the mechanical parts out of Claude.
 
 | Piece | What it does |
 |---|---|
-| `src/worker/scan.ts` | Cron every minute. Each tick scans the one board most overdue for its hourly rescan (one board per tick keeps each run inside the Workers free plan's CPU limit), so all 43 boards are rescanned about hourly; spare ticks backfill Greenhouse descriptions. Unchanged postings aren't rewritten. At `NOTIFY_HOUR` it sends the daily push. |
+| `src/worker/scan.ts` | Cron every minute. Each tick scans a batch of the boards most overdue (up to 6, sized by how much JSON each returned last time, fetched in parallel) so a few hundred boards fit the Workers free plan's 10 ms CPU limit. Boards with matching roles are rescanned about hourly (very large ones every 3 hours), boards with none every 6 hours; failing boards back off, and one that answers 404 for about two days is switched off. Only postings that pass the filter **and** changed since the last scan are converted, scored and written. Spare ticks backfill Greenhouse descriptions. At `NOTIFY_HOUR` it sends the daily push. |
+| `src/worker/hn.ts`, `src/shared/hn.ts` | Hacker News "Ask HN: Who is hiring?" as a source (public HN Algolia API). New posts in the month's thread are read as they come in; a post in NYC or US-remote that links an Ashby, Greenhouse or Lever board adds that board to the scan list, and other engineering posts become one posting per company (`hn:<company>`), linking to the post. |
 | `src/shared/boards.ts` | Fetches and normalizes the three board APIs. |
-| `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. $200K, stack keywords, role focus, years asked, startup. |
-| `src/worker/api.ts` | JSON API for the app (`/api/summary`, `/api/jobs`, `PATCH /api/jobs/:id`, push subscribe/test, `/api/scan-now`). |
+| `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. $200K, stack keywords, role focus, years asked, startup. Besides the usual ladder titles, the filter takes startup-style titles (founding and forward-deployed engineers, "Senior Engineer", "Engineer, Platform", language-named roles, integration / API / identity engineers, SDEs); those postings carry a "Wider title match" note. |
+| `src/worker/api.ts` | JSON API for the app (`/api/summary`, `/api/jobs`, `PATCH /api/jobs/:id`, push subscribe/test, `/api/scan-now`, `GET/POST /api/boards`, `PATCH /api/boards/:ats/:slug`, `/api/hn/read-now`). |
 | `src/worker/companies.ts` | Company profiles on each posting: LinkedIn page, NYC office address with a map pin (OpenStreetMap embed; addresses geocoded once through Nominatim and cached in `geocache`), saved contacts, and LinkedIn people searches by title. `GET/PATCH /api/companies/:name`; the Claude prep routine fills gaps when a job is flagged. |
 | `src/worker/mail.ts`, `src/worker/gmail.ts`, `src/shared/mail-rules.ts` | The application inbox. An Apps Script in the Gmail account POSTs new mail to `/api/mail/ingest` every 5 minutes (or, in Gmail API mode, a cron tick reads it); phrase rules classify it, match it to an application and act. See **Application inbox** below. |
 | `src/worker/access.ts` | Verifies the Cloudflare Access JWT on every request. With Access not configured the app refuses all requests. |
 | `src/worker/push.ts` | Payload-less Web Push (VAPID). The service worker fetches `/api/digest` to build the notification text. |
 | `public/` | The phone app: Today, Found, Pipeline, Study, Inbox, Settings. Installable to the iPhone Home Screen. |
-| `migrations/` | D1 schema and the initial 43-company watchlist. |
+| `migrations/` | D1 schema, the original 44-board watchlist, and (0012) 184 more boards: startups found in a year of HN "Who is hiring?" threads and researched NYC / US-remote companies, each checked live for matching roles. |
 
 ## One-time setup
 
@@ -54,11 +55,15 @@ npx wrangler login
 
 `wrangler.jsonc` → `vars`:
 - `NOTIFY_HOUR` (default `7`) and `TIMEZONE` (default `America/Los_Angeles`): when the daily push goes
-  out. Boards are rescanned around the clock, about once an hour each.
+  out. Boards are rescanned around the clock: hourly when they have matching roles, every 6 hours
+  when they don't.
 - `ALERT_MIN_SCORE` (85), `ALERT_EVERY_HOURS` (2), `QUIET_START`/`QUIET_END` (22/7): a push when new
   postings score at or above the threshold, at most once per interval, never in quiet hours. A
   "ready to submit" push also goes out a few minutes after Claude finishes preparing flagged jobs.
-- Add or remove companies by editing the `boards` table, e.g.
+- `HN_SOURCE`: set to `off` to stop reading Hacker News "Who is hiring?" threads (on by default).
+- Add a company in the app: Settings → **Job boards** → paste its Ashby, Greenhouse or Lever link
+  (e.g. `jobs.ashbyhq.com/acme`). The same card lists every board (with matching roles, quiet,
+  failing, switched off) with a switch to turn each off or back on. Or edit the `boards` table, e.g.
   `npx wrangler d1 execute job-radar --remote --command "INSERT INTO boards (slug, ats, company, startup) VALUES ('stripe', 'greenhouse', 'Stripe', 0)"`.
 
 ## Prepare now (Claude cloud routine)
@@ -183,6 +188,9 @@ npm test && npm run typecheck
 
 ## Costs
 
-Everything fits the Cloudflare free tier: 1,440 cron ticks/day (limit 100,000 requests), postings rewritten only when they change, a few hundred D1 rows written per
-day, Access for one user, and Web Push (free). If boards grow large enough to hit the free plan's
-CPU limit per invocation, the $5/month Workers Paid plan removes that limit without code changes.
+Everything fits the Cloudflare free tier: 1,440 cron ticks/day (limit 100,000 requests), about
+5,000 board scans a day with postings written only when they change (well under D1's 100,000 rows
+written a day), Access for one user, and Web Push (free). The free plan allows 10 ms of CPU per
+cron run; a few very large boards (OpenAI's is ~16 MB of JSON) can go over that and fail that
+scan. If that happens often (Settings → Job boards → Failing), the $5/month Workers Paid plan
+removes the limit without code changes.
