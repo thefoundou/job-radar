@@ -1,6 +1,6 @@
 import { localNow, type Env } from './env';
 import { notePrepReady } from './alerts';
-import { currentPushMessage, digest, pushAll, setPushMessage } from './push';
+import { currentPushMessage, digest, isPushEndpoint, pushAll, setPushMessage } from './push';
 import { checkJobForm, parseForm, prepQueue, prepStatus, requestPrep } from './prep';
 import { backfillDescriptions, nextDueBoard, scanBoard } from './scan';
 import { companyInfo, companyPatch, upsertCompany } from './companies';
@@ -309,6 +309,8 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     try { body = await req.json(); } catch { return bad('invalid JSON'); }
     const endpoint = body?.endpoint;
     if (typeof endpoint !== 'string' || !/^https:\/\//.test(endpoint) || endpoint.length > 1000) return bad('invalid endpoint');
+    // Unsubscribing takes any endpoint (to clear old rows); subscribing only a browser push service.
+    if (m === 'POST' && !isPushEndpoint(endpoint)) return bad('not a browser push service endpoint');
     if (m === 'POST') {
       await env.DB.prepare('INSERT INTO push_subscriptions (endpoint, created_at) VALUES (?, ?) ON CONFLICT(endpoint) DO NOTHING')
         .bind(endpoint, new Date().toISOString()).run();

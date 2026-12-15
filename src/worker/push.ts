@@ -11,6 +11,21 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) => {
 };
 const b64urlStr = (s: string) => b64url(new TextEncoder().encode(s));
 
+/** The browser push services' hosts (Chrome/Edge via FCM, Firefox, Safari, Windows). The Worker
+ *  POSTs a signed request to every saved endpoint, so only these may be saved: anything else would
+ *  let a stored URL point the cron at an arbitrary host. */
+const PUSH_HOSTS = ['fcm.googleapis.com', 'android.googleapis.com', 'updates.push.services.mozilla.com'];
+const PUSH_HOST_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
+
+export function isPushEndpoint(endpoint: unknown): endpoint is string {
+  if (typeof endpoint !== 'string' || endpoint.length > 1000) return false;
+  let u: URL;
+  try { u = new URL(endpoint); } catch { return false; }
+  if (u.protocol !== 'https:' || u.port || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  return PUSH_HOSTS.includes(host) || PUSH_HOST_SUFFIXES.some((s) => host.endsWith(s));
+}
+
 async function vapidAuth(env: Env, endpoint: string): Promise<string> {
   if (!env.VAPID_PRIVATE_JWK || !env.VAPID_PUBLIC_KEY) throw new Error('VAPID keys not configured');
   const jwk = JSON.parse(env.VAPID_PRIVATE_JWK);
@@ -30,6 +45,7 @@ export async function pushAll(env: Env): Promise<string> {
   const subs = await env.DB.prepare('SELECT endpoint FROM push_subscriptions').all<{ endpoint: string }>();
   let ok = 0, gone = 0, failed = 0;
   for (const { endpoint } of subs.results) {
+    if (!isPushEndpoint(endpoint)) continue; // saved before the allow-list
     try {
       const r = await fetch(endpoint, {
         method: 'POST',
