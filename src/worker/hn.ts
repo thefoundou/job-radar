@@ -15,7 +15,13 @@ const PAGE_SIZE = 100;                     // comments to aim for per run
 const WINDOW_MAX = 200;                    // most comments one window may return
 const INDEX_LAG_S = 600;
 export const MAX_ENABLED_BOARDS = 450;    // past this, posts' boards aren't added (keeps scans within budget)
-export const HN_CLOSE_AFTER_DAYS = 45;    // an un-reposted HN post closes after this long
+export const HN_CLOSE_AFTER_DAYS = 45;
+/**
+ * Boards one HN account may add while they're listed. Anyone can post in the thread, so without a
+ * cap one account's many posts could fill every slot up to MAX_ENABLED_BOARDS with boards that
+ * don't exist (they're only switched off after DISABLE_AFTER_404S failed scans, about two days).
+ */
+export const MAX_HN_BOARDS_PER_AUTHOR = 2;    // an un-reposted HN post closes after this long
 const FRESH_THREAD_DAYS = 3;              // early in the month posts arrive fast: read every 30 minutes
 const UA = { 'User-Agent': 'job-radar (personal job search)', Accept: 'application/json' };
 
@@ -120,10 +126,34 @@ export async function runHn(env: Env, day: string, now = new Date()): Promise<st
   return summary;
 }
 
+/** The HN account a board's note names ("… by <author>: <url>"), or null for other notes. */
+export function noteAuthor(note: string | null): string | null {
+  return note?.match(/^From HN "Who is hiring\?" \([^)]*\) by ([A-Za-z0-9_-]+): /)?.[1] ?? null;
+}
+
+/** An HN account name as notes keep it (HN names are letters, digits, _ and -). */
+export const authorKey = (author: string) => author.replace(/[^A-Za-z0-9_-]/g, '') || 'unknown';
+
+/** The note saved with a board found in an HN post. */
+export const hnBoardNote = (month: string, p: Pick<HnPost, 'author' | 'url'>) =>
+  `From HN "Who is hiring?" (${month}) by ${authorKey(p.author)}: ${p.url}`;
+
+/** Boards already added per HN account, from the listed boards' notes. */
+export function boardsByAuthor(boards: Array<{ source: string | null; note: string | null }>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const b of boards) {
+    const a = b.source === 'hn' ? noteAuthor(b.note) : null;
+    if (a) out.set(a, (out.get(a) ?? 0) + 1);
+  }
+  return out;
+}
+
 /** Adds linked boards and upserts the remaining posts. */
 export async function savePosts(env: Env, posts: HnPost[], month: string, day: string, now = new Date()) {
   const iso = now.toISOString();
-  const boards = (await env.DB.prepare('SELECT ats, slug, company, enabled FROM boards').all<{ ats: string; slug: string; company: string; enabled: number }>()).results;
+  const boards = (await env.DB.prepare('SELECT ats, slug, company, enabled, source, note FROM boards')
+    .all<{ ats: string; slug: string; company: string; enabled: number; source: string | null; note: string | null }>()).results;
+  const perAuthor = boardsByAuthor(boards);
   const boardKeys = new Set(boards.map((b) => `${b.ats}:${b.slug.toLowerCase()}`));
   const boardCompanies = new Set(boards.map((b) => b.company.toLowerCase()));
   let enabled = boards.filter((b) => b.enabled).length;
@@ -138,6 +168,10 @@ export async function savePosts(env: Env, posts: HnPost[], month: string, day: s
       const key = `${link.ats}:${link.slug}`;
       if (boardKeys.has(key)) { covered = true; continue; }
       if (enabled >= MAX_ENABLED_BOARDS) continue;
+      const who = authorKey(p.author);
+      const mine = perAuthor.get(who) ?? 0;
+      if (mine >= MAX_HN_BOARDS_PER_AUTHOR) continue;
+      perAuthor.set(who, mine + 1);
       boardKeys.add(key);
       enabled++;
       added++;
@@ -145,7 +179,7 @@ export async function savePosts(env: Env, posts: HnPost[], month: string, day: s
       stmts.push(env.DB.prepare(
         `INSERT OR IGNORE INTO boards (slug, ats, company, startup, source, added_at, note, next_scan_at)
          VALUES (?, ?, ?, 1, 'hn', ?, ?, '')`,
-      ).bind(link.slug, link.ats, p.company, iso, `From HN "Who is hiring?" (${month}): ${p.url}`));
+      ).bind(link.slug, link.ats, p.company, iso, hnBoardNote(month, p)));
     }
     if (covered) { skipped++; continue; }
     if (p.roles.length) keep.push(p);

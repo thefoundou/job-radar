@@ -18,6 +18,7 @@ export interface BoardLink { ats: Ats; slug: string }
 export interface HnPost {
   id: string;            // hn:<company key>, so a company's monthly reposts update one row
   commentId: string;
+  author: string;        // the HN account that posted it (anyone can post in the thread)
   company: string;
   roles: string[];       // engineering roles that pass the title filter, best fit first
   title: string;         // best role, plus "(+N more)"
@@ -164,6 +165,7 @@ export function parseHnPost(c: HnComment): HnPost | null {
   return {
     id: `hn:${key}`,
     commentId: c.id,
+    author: c.author,
     company,
     roles: ranked,
     title,
