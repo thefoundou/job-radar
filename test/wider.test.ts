@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { listPostings, normalize, postingSig } from '../src/shared/boards';
 import { companyKey, extractBoards, parseHnPost, threadMonth, type HnComment } from '../src/shared/hn';
 import { isRelevant, isTargetLocation, nicheTitle, scoreJob } from '../src/shared/score';
-import { readNewComments } from '../src/worker/hn';
+import { boardsByAuthor, hnBoardNote, MAX_HN_BOARDS_PER_AUTHOR, noteAuthor, readNewComments } from '../src/worker/hn';
 import {
   BIG_RESCAN_MINUTES, COLD_RESCAN_MINUTES, estimateKb, HOT_RESCAN_MINUTES, nextScanAt, pickBatch, type BoardRow,
 } from '../src/worker/scan';
@@ -234,5 +234,25 @@ describe('reading a thread by time window', () => {
     const r = await readNewComments(thread, 2_000_000, 2_000_000 + 300, fetchJson);
     expect(r).toEqual({ hits: [], cursor: 2_000_000, more: false });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('boards found on HN', () => {
+  it('records who posted each board and counts them per account', () => {
+    const note = hnBoardNote('December 2026', { author: 'acme_hr', url: 'https://news.ycombinator.com/item?id=1' });
+    expect(note).toBe('From HN "Who is hiring?" (December 2026) by acme_hr: https://news.ycombinator.com/item?id=1');
+    expect(noteAuthor(note)).toBe('acme_hr');
+    // Notes from before authors were recorded, and other sources, count for nobody.
+    expect(noteAuthor('From HN "Who is hiring?" (November 2026): https://news.ycombinator.com/item?id=2')).toBeNull();
+    expect(noteAuthor('Switched off in the app')).toBeNull();
+    const counts = boardsByAuthor([
+      { source: 'hn', note },
+      { source: 'hn', note: hnBoardNote('December 2026', { author: 'acme_hr', url: 'x' }) },
+      { source: 'manual', note },
+      { source: 'hn', note: hnBoardNote('December 2026', { author: 'x"><b>', url: 'y' }) },
+    ]);
+    expect(counts.get('acme_hr')).toBe(2);
+    expect(counts.get('xb')).toBe(1);
+    expect(MAX_HN_BOARDS_PER_AUTHOR).toBeGreaterThanOrEqual(1);
   });
 });
