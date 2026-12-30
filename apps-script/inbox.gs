@@ -1,16 +1,16 @@
 /**
- * Job Radar inbox script. Runs inside the application Gmail account (rfoundoulis@gmail.com)
+ * Job Radar inbox script. Runs inside the application Gmail account
  * every 5 minutes, sends new inbox mail to Job Radar, and applies what Job Radar decides:
  * every handled thread gets the label Radar-Processed; clear junk also gets Radar-Junk and is
  * archived (or trashed, if the Worker's MAIL_JUNK_ACTION is "trash"). It never sends mail.
  *
  * Setup (README → Application inbox):
  *   1. script.google.com → New project (signed in as the application Gmail) → paste this file.
- *   2. Project Settings → Script properties: CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET
- *      (a Cloudflare Access service token that the Job Radar Access policy allows).
+ *   2. Project Settings → Script properties: RADAR_URL (the app's URL, no slash at the end), and
+ *      CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (a Cloudflare Access service token that
+ *      the Job Radar Access policy allows).
  *   3. Run setup() once and allow access. It creates the labels and the 5-minute trigger.
  */
-const RADAR_URL = 'https://job-radar.ryanfoundoulis.workers.dev';
 const PROCESSED = 'Radar-Processed';
 const JUNK = 'Radar-Junk';
 const THREADS_PER_RUN = 8;
@@ -29,9 +29,10 @@ function setup() {
 
 function checkInbox() {
   const props = PropertiesService.getScriptProperties();
+  const radarUrl = props.getProperty('RADAR_URL');
   const clientId = props.getProperty('CF_ACCESS_CLIENT_ID');
   const clientSecret = props.getProperty('CF_ACCESS_CLIENT_SECRET');
-  if (!clientId || !clientSecret) throw new Error('Set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET under Project Settings → Script properties.');
+  if (!radarUrl || !clientId || !clientSecret) throw new Error('Set RADAR_URL, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET under Project Settings → Script properties.');
 
   const threads = GmailApp.search(QUERY, 0, THREADS_PER_RUN);
   if (!threads.length) return;
@@ -59,7 +60,7 @@ function checkInbox() {
 
   let res = { results: [], junk_action: 'archive' };
   if (messages.length) {
-    const r = UrlFetchApp.fetch(`${RADAR_URL}/api/mail/ingest`, {
+    const r = UrlFetchApp.fetch(`${radarUrl}/api/mail/ingest`, {
       method: 'post',
       contentType: 'application/json',
       headers: { 'CF-Access-Client-Id': clientId, 'CF-Access-Client-Secret': clientSecret },

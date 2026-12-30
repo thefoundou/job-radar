@@ -4,7 +4,7 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2025-11-01",
   "observability": { "enabled": true },
-  // Keep variables added in the dashboard (e.g. PREP_WEBHOOK_URL) when deploying.
+  // Keep variables set in the dashboard when deploying. Don't remove this: the personal ones live only there (see "vars").
   "keep_vars": true,
 
   // The phone app (public/) is served by the Worker after the login check.
@@ -31,13 +31,10 @@
   ],
 
   "vars": {
-    // Cloudflare Access (Zero Trust) — see README. Both must be set in production;
-    // without them every request is refused unless DEV_ALLOW_UNAUTH is "true" (.dev.vars only).
-    "ACCESS_TEAM_DOMAIN": "dawn-wildflower-c278.cloudflareaccess.com",
-    "ACCESS_AUD": "1fbf4e1bd36682d7a6a3d3845b4ee5d8515d6abf0cc96fec39f77842987c52bb",
+    // This repo is public, so these four are set in the dashboard and never here (README, "Personal settings"):
+    // ACCESS_TEAM_DOMAIN and ACCESS_AUD (without them every request is refused, unless DEV_ALLOW_UNAUTH
+    // is "true" in .dev.vars), VAPID_SUBJECT and MAIL_ADDRESS.
     // Web push: VAPID_PUBLIC_KEY and VAPID_PRIVATE_JWK are Worker secrets (`npm run vapid`).
-    // Contact URL sent to push services. Your app's URL works.
-    "VAPID_SUBJECT": "https://job-radar.ryanfoundoulis.workers.dev",
     // Local hour (0-23) and IANA timezone for the daily notification.
     "NOTIFY_HOUR": "7",
     "TIMEZONE": "America/Los_Angeles",
@@ -48,7 +45,6 @@
     "QUIET_END": "7",
     // Application inbox (Gmail API). Secrets GMAIL_CLIENT_ID / _SECRET / _REFRESH_TOKEN come from
     // `npm run gmail:auth`; until they exist the mail step is skipped. See README.
-    "MAIL_ADDRESS": "rfoundoulis@gmail.com",
     "MAIL_EVERY_MINUTES": "5",
     // "archive" moves clear junk out of the inbox under the Radar-Junk label; "trash" bins it (30-day undo).
     "MAIL_JUNK_ACTION": "archive",
