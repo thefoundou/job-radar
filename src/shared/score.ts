@@ -1,8 +1,5 @@
 // Rule-based filtering and scoring of job postings. Pure functions, no I/O.
-// The profile they encode: senior / lead backend engineer, ~4.5 years total,
-// tech lead at Apple; Java/Spring, Kafka, GraphQL, OpenSearch, Kubernetes, MCP,
-// OIDC; targeting NYC (moving March 2027) or US-remote; pay target $200K+;
-// leans toward startups.
+// They look for senior / lead backend roles in NYC or US-remote and lean toward startups.
 
 export const TITLE_YES = /\b(software|backend|back-end|back end|platform|full[- ]?stack|infrastructure|distributed systems|search|data|ai|ml|product) (engineer|developer)|\bengineer(ing)? (ii|iii|iv)\b|\bsoftware engineer|\bmember of technical staff\b|\btech(nical)? lead\b|\bswe\b/i;
 /**

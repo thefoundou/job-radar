@@ -15,7 +15,7 @@ jobs I flag. This repo is Phase 1 of moving the mechanical parts out of Claude.
 | `src/worker/scan.ts` | Cron every minute. Each tick scans a batch of the boards most overdue (up to 6, sized by how much JSON each returned last time, fetched in parallel) so a few hundred boards fit the Workers free plan's 10 ms CPU limit. Boards with matching roles are rescanned about hourly (very large ones every 3 hours), boards with none every 6 hours; failing boards back off, and one that answers 404 for about two days is switched off. Only postings that pass the filter **and** changed since the last scan are converted, scored and written. Spare ticks backfill Greenhouse descriptions. At `NOTIFY_HOUR` it sends the daily push. |
 | `src/worker/hn.ts`, `src/shared/hn.ts` | Hacker News "Ask HN: Who is hiring?" as a source (public HN Algolia API). New posts in the month's thread are read as they come in; a post in NYC or US-remote that links an Ashby, Greenhouse or Lever board adds that board to the scan list, and other engineering posts become one posting per company (`hn:<company>`), linking to the post. |
 | `src/shared/boards.ts` | Fetches and normalizes the three board APIs. |
-| `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. $200K, stack keywords, role focus, years asked, startup. Besides the usual ladder titles, the filter takes startup-style titles (founding and forward-deployed engineers, "Senior Engineer", "Engineer, Platform", language-named roles, integration / API / identity engineers, SDEs); those postings carry a "Wider title match" note. |
+| `src/shared/score.ts` | Filter (title + location) and a 0–100 fit score with human-readable reasons: level, NYC/remote, posted pay vs. a target, stack keywords, role focus, years asked, startup. Besides the usual ladder titles, the filter takes startup-style titles (founding and forward-deployed engineers, "Senior Engineer", "Engineer, Platform", language-named roles, integration / API / identity engineers, SDEs); those postings carry a "Wider title match" note. |
 | `src/worker/api.ts` | JSON API for the app (`/api/summary`, `/api/jobs`, `PATCH /api/jobs/:id`, push subscribe/test, `/api/scan-now`, `GET/POST /api/boards`, `PATCH /api/boards/:ats/:slug`, `/api/hn/read-now`). |
 | `src/worker/companies.ts` | Company profiles on each posting: LinkedIn page, NYC office address with a map pin (OpenStreetMap embed; addresses geocoded once through Nominatim and cached in `geocache`), saved contacts, and LinkedIn people searches by title. `GET/PATCH /api/companies/:name`; the Claude prep routine fills gaps when a job is flagged. |
 | `src/worker/mail.ts`, `src/worker/gmail.ts`, `src/shared/mail-rules.ts` | The application inbox. An Apps Script in the Gmail account POSTs new mail to `/api/mail/ingest` every 5 minutes (or, in Gmail API mode, a cron tick reads it); phrase rules classify it, match it to an application and act. See **Application inbox** below. |
@@ -36,7 +36,7 @@ npx wrangler login
 2. **Notification keys.** `npm run vapid`. Put the public key in `wrangler.jsonc` → `VAPID_PUBLIC_KEY`,
    then `npx wrangler secret put VAPID_PRIVATE_JWK` and paste the JSON line.
 3. **Deploy.** `npm run deploy`. Note the URL (`https://job-radar.<your-subdomain>.workers.dev`) and set
-   it as `VAPID_SUBJECT` in `wrangler.jsonc`.
+   it as `VAPID_SUBJECT` in the dashboard (see **Personal settings**).
 4. **Lock it with Cloudflare Access** (free for personal use). Either:
    - Workers & Pages → job-radar → Settings → Domains & Routes → `workers.dev` → **Enable Cloudflare
      Access**, or
@@ -44,12 +44,26 @@ npx wrangler login
      "Allow" → Emails → your email.
 
    Copy the application's **AUD tag** and your **team domain** (e.g. `myteam.cloudflareaccess.com`)
-   into `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` in `wrangler.jsonc`, then `npm run deploy` again.
+   into `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` in the dashboard (see **Personal settings**).
    Until both are set, every request gets a 503.
 5. **Bring over existing data** (optional): `npm run import:remote` reads `../Job Application`
    (`tracker.csv` and `applications/_inbox/new-jobs-*.json`).
 6. **On the iPhone:** open the URL in Safari, sign in (Access emails you a code), Share → **Add to
    Home Screen**, open Job Radar from the Home Screen, Settings → **Turn on** notifications.
+
+## Personal settings
+
+This repo is public, so four values are set only in the Cloudflare dashboard: Workers & Pages → job-radar →
+Settings → Variables and Secrets, type *Text*.
+
+| Variable | Value | If it's missing |
+|---|---|---|
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | From Cloudflare Access (setup step 4) | The app refuses every request with a 503 |
+| `VAPID_SUBJECT` | The app's own URL | Push services may reject notifications |
+| `MAIL_ADDRESS` | The application Gmail address | The Inbox tab doesn't name the inbox |
+
+`keep_vars` in `wrangler.jsonc` keeps them when you deploy. After a deploy, open the app: if it says it's
+locked, set the first two again.
 
 ## Settings
 
@@ -89,7 +103,7 @@ the routine the top flagged jobs with description, form and company profile in o
 
 ## Application inbox (Gmail)
 
-Applications use a dedicated Gmail address (`MAIL_ADDRESS`, rfoundoulis@gmail.com). An Apps Script in
+Applications use a dedicated Gmail address (`MAIL_ADDRESS`). An Apps Script in
 that account hands new mail to the Worker, which acts on it with plain rules. No LLM runs here.
 
 | Email | What the Worker does |
@@ -118,11 +132,11 @@ OAuth app review and no public pages, and it doesn't expire.
 2. `npm run db:migrate:remote` and `npm run deploy` (adds the `emails` table and the ingest endpoint).
 3. Signed in to the application Gmail, open [script.google.com](https://script.google.com) → New
    project "Job Radar inbox" → paste `apps-script/inbox.gs` over the sample code → Save.
-4. Project Settings (gear) → Script properties → add `CF_ACCESS_CLIENT_ID` and
-   `CF_ACCESS_CLIENT_SECRET` from step 1.
+4. Project Settings (gear) → Script properties → add `RADAR_URL` (the app's URL, no slash at
+   the end), and `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` from step 1.
 5. Editor → choose `setup` → Run → Review permissions → pick the application Gmail → Advanced →
    Go to Job Radar inbox (unsafe) → Allow. It creates the labels and the 5-minute trigger and runs
-   once. Check the Inbox tab: it should say "The inbox script sends rfoundoulis@gmail.com…".
+   once. Check the Inbox tab: it should say "The inbox script sends" and your address.
 
 The script reads up to 8 unprocessed threads per run (newest 3 messages each), skips your own
 replies, labels every handled thread `Radar-Processed`, and archives a thread as junk only when all
